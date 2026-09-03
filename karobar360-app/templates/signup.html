@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Sign up — Karobar360</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+</head>
+<body class="auth-body">
+  <div class="auth-wrap">
+    <div class="auth-card">
+      <div class="auth-logo">
+        <div class="logo-mark">K360</div>
+        <div class="logo-text">Karobar360</div>
+      </div>
+      <div class="auth-title">Apni shop ka account banayen</div>
+      <div class="auth-sub">Sign up kar kay apna khaali dashboard shuru karein</div>
+
+      {% if error %}
+      <div class="form-error">{{ error }}</div>
+      {% endif %}
+
+      <form method="POST" class="auth-form">
+        <div class="field">
+          <label>Aapka naam</label>
+          <input type="text" name="name" value="{{ name or '' }}" required autofocus placeholder="e.g. Tariq Ahmed">
+        </div>
+        <div class="field">
+          <label>Email</label>
+          <input type="email" name="email" value="{{ email or '' }}" required placeholder="you@example.com">
+        </div>
+        <div class="field">
+          <label>Password</label>
+          <input type="password" name="password" required placeholder="Kam az kam 6 characters">
+        </div>
+        <button type="submit" class="btn-primary auth-submit">Account banayen</button>
+      </form>
+
+      <div class="auth-footer">Pehle se account hai? <a href="{{ url_for('auth.login') }}">Log in karein</a></div>
+    </div>
+  </div>
+</body>
+</html>

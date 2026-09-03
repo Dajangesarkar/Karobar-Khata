@@ -1,0 +1,16 @@
+# Environment variables (contains your secret keys)
+.env
+
+# Database (personal/local data)
+*.db
+
+# Python virtual environment
+venv/
+
+# Python cache
+__pycache__/
+*.pyc
+
+# OS junk files
+.DS_Store
+Thumbs.db
