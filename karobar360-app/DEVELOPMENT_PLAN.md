@@ -2,30 +2,32 @@
 
 ## Current baseline
 
-The repository is a Flask and SQLite prototype with account login, one shop per account, inventory, customer credit, bills, cash transactions, and an optional Groq-powered advisor. It is not yet a complete or production-ready SaaS. Business health, loan opportunities, cash-flow forecast visuals, and several dashboard insights are static; do not treat them as measured financial advice.
+The repository is an early self-hosted Flask SaaS starter with authentication, tenant-scoped inventory, customer/supplier directories, credit, cash transactions, itemized sales/purchases, an invoice PDF, and an optional AI advisor. This does not make it a complete or production-ready hosted service. No made-up financial forecasts, credit scores, or loan qualifications are shown.
 
 ## Staged delivery
 
-1. **Secure, testable foundation (in progress)**
+1. **Secure, testable foundation (implemented)**
    - Require a strong application secret; default to debug off and loopback-only binding.
-   - Set safer session-cookie defaults and support isolated test databases.
-   - Add integration tests for sign-in, tenant isolation, and invalid financial inputs.
+   - Set safer session-cookie defaults, CSRF protection, stronger password minimum, and isolated test databases.
+   - Add integration tests for sign-in, tenant isolation, authorization, migrations, and invalid financial inputs.
    - Keep the contributor plan and setup instructions accurate.
-2. **Business operations**
-   - Define tenant-scoped users, roles, suppliers, customers, products, and auditable stock/ledger movements.
-   - Implement sales, purchases, returns, expense/income workflows, and balance reconciliation.
-   - Use decimal-safe NPR amounts, database migrations, and transaction boundaries.
-   - Test permissions, tenant isolation, accounting invariants, and migration of existing user data.
-3. **Nepal-ready experience**
+2. **Business operations (core workflows implemented)**
+   - Add tenant-scoped customer/supplier directories and owner/admin mutation guard.
+   - Record itemized sales/purchases, update stock and cash/receivable/payable balances, and generate itemized sale PDFs.
+   - Store new sale and purchase totals as integer paisa; validate amounts to two decimal places.
+   - Complete purchase settlement and credit sale collection workflows.
+   - Still needed: complete membership/invitation lifecycle, returns, inventory adjustment UI, and conversion of all legacy Float columns.
+3. **Nepal-ready experience (partial)**
    - Add Nepali and English UI translations with a persistent language selector.
-   - Format NPR amounts, dates, and numbers for Nepal; retain English as a supported option.
-   - Verify responsive screens and accessible forms in both languages.
-4. **Documents and reporting**
-   - Build truthful transaction-based dashboard analytics and reports.
-   - Generate printable, localized invoices/PDFs from saved sales; verify totals and tenant ownership.
-   - Replace every placeholder action and clearly identify estimates and external program information.
-5. **Production operations**
-   - Add deployment configuration, PostgreSQL support, migration/back-up procedures, observability, and security review.
+   - Format amounts as NPR with English/Nepali locale settings.
+   - Still needed: complete translations for every dashboard, assistant, and error string; Nepal-specific date/calendar support; visual and accessibility review.
+4. **Documents and reporting (partial)**
+   - Remove fabricated health/loan metrics and the synthetic forecast chart.
+   - Generate tenant-checked itemized sale PDFs.
+   - Still needed: robust analytics/reporting, configurable taxes, invoice localization, and further UI/error-state coverage.
+5. **Production operations (in progress)**
+   - Add a baseline migration that initializes fresh databases and upgrades existing prototype data without deleting it.
+   - Still needed: fully reversible incremental migrations, PostgreSQL driver/configuration, production server/container/CI, deployment secrets/backups, monitoring, and formal security/accounting review.
    - Run the complete automated suite and documented production build before release.
 
 ## Acceptance principles
@@ -38,8 +40,9 @@ The repository is a Flask and SQLite prototype with account login, one shop per 
 
 ## Known release blockers
 
-- No Nepali localization, suppliers, purchase/sales records, role system, invoices/PDFs, migrations, or CI yet.
-- Existing financial columns use floating-point values; replacing them requires a tested migration.
-- Dashboard forecasts, health scores, eligibility, and funding opportunities are hard-coded or static.
+- Nepali localization currently covers common UI strings; it is not yet complete.
+- Existing financial columns use floating-point values; new document totals use paisa, but converting legacy values needs a separate verified migration.
+- Staff membership/invitations are not implemented; current owner/admin authorization is an access guard rather than a complete team-management system.
+- Dashboard revenue is based on recorded cash transactions; this is not accrual accounting or verified profit. Forecasts and invented loan opportunities were removed.
 - The repository contains a tracked SQLite database. Confirm it contains no real or personal data before publishing or reusing it; do not copy it into new deployments.
-- Deployment must use a production WSGI server, HTTPS, secure cookies, and a production database; the built-in development server is not suitable.
+- Deployment must use a production WSGI server, HTTPS, secure cookies, a production database, backups, and monitoring; the built-in development server is not suitable.

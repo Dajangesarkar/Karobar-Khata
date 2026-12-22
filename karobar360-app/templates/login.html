@@ -3,6 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="csrf-token" content="{{ csrf_token }}">
 <title>Log in — Karobar360</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
@@ -15,6 +16,7 @@
         <div class="logo-mark">K360</div>
         <div class="logo-text">Karobar360</div>
       </div>
+      <button class="btn-ghost-inline" type="button" data-auth-language>नेपाली</button>
       <div class="auth-title">Welcome back</div>
       <div class="auth-sub">Login karein apni shop ka dashboard dekhne kay liye</div>
 
@@ -23,13 +25,14 @@
       {% endif %}
 
       <form method="POST" class="auth-form">
+        <input type="hidden" name="_csrf_token" value="{{ csrf_token }}">
         <div class="field">
           <label>Email</label>
           <input type="email" name="email" value="{{ email or '' }}" required autofocus placeholder="you@example.com">
         </div>
         <div class="field">
           <label>Password</label>
-          <input type="password" name="password" required placeholder="••••••••">
+          <input type="password" name="password" required autocomplete="current-password" placeholder="••••••••">
         </div>
         <button type="submit" class="btn-primary auth-submit">Log in</button>
       </form>
@@ -37,5 +40,6 @@
       <div class="auth-footer">Account nahi hai? <a href="{{ url_for('auth.signup') }}">Sign up karein</a></div>
     </div>
   </div>
+  <script src="{{ url_for('static', filename='js/auth-language.js') }}"></script>
 </body>
 </html>

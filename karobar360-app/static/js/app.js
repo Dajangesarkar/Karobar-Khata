@@ -1,9 +1,14 @@
 // ---------- helpers ----------
 function fmtRs(n){
-  if(n >= 100000){
-    return 'NPR ' + (n/100000).toFixed(n % 100000 === 0 ? 0 : 1) + 'L';
-  }
-  return 'NPR ' + n.toLocaleString('en-IN');
+  return new Intl.NumberFormat(currentLanguage === 'ne' ? 'ne-NP' : 'en-NP', {
+    style: 'currency',
+    currency: 'NPR',
+    maximumFractionDigits: 2,
+  }).format(Number(n) || 0);
+}
+function deltaLabel(pct, period){
+  if(pct === null || pct === undefined) return `No comparison ${period}`;
+  return `${pct >= 0 ? '▲' : '▼'} ${Math.abs(pct)}% ${period}`;
 }
 function initials(name){
   return name.split(' ').map(w=>w[0]).slice(0,2).join('').toUpperCase();
@@ -11,7 +16,12 @@ function initials(name){
 function escapeHtml(str){
   const d = document.createElement('div');
   d.textContent = str;
-  return d.innerHTML;
+  return d.innerHTML.replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
+function apiFetch(url, options = {}){
+  const headers = new Headers(options.headers || {});
+  headers.set('X-CSRF-Token', document.querySelector('meta[name="csrf-token"]').content);
+  return fetch(url, {...options, headers});
 }
 
 let DASHBOARD_DATA = null;
@@ -20,7 +30,7 @@ let ACTIVE_VIEW = 'dashboard';
 // ---------- dashboard rendering ----------
 async function loadDashboard(){
   try{
-    const res = await fetch('/api/dashboard');
+    const res = await apiFetch('/api/dashboard');
     if(res.status === 401){
       window.location.href = '/login';
       return;
@@ -52,6 +62,7 @@ function renderView(view){
   else if(view === 'inventory') renderInventoryView(DASHBOARD_DATA);
   else if(view === 'finance') renderFinanceView(DASHBOARD_DATA);
   else if(view === 'profile') renderProfileView(DASHBOARD_DATA);
+  translateApp();
 }
 
 document.querySelectorAll('[data-nav]').forEach(el => {
@@ -67,101 +78,74 @@ document.querySelectorAll('[data-nav]').forEach(el => {
 });
 
 function renderHeader(data){
-  document.getElementById('greetName').innerHTML =
-    escapeHtml(data.owner_name) + ' <span>· ' + escapeHtml(data.business_name) + '</span>';
+  const greet = document.getElementById('greetName');
+  greet.textContent = '';
+  greet.append(document.createTextNode(data.owner_name + ' '));
+  const business = document.createElement('span');
+  business.textContent = '· ' + data.business_name;
+  greet.appendChild(business);
   document.getElementById('avatarInitials').textContent = initials(data.owner_name);
 }
 
 function renderDashboard(data){
   const s = data.stats;
   const h = data.health;
-  const ringCircumference = 263.9;
-  const ringOffset = ringCircumference * (1 - h.score / 100);
 
   const html = `
     <div class="health-hero span-full">
       <div class="health-top">
         <div>
-          <div class="health-eyebrow">Business Health Score</div>
-          <div class="health-status">${escapeHtml(h.status)} 🎉</div>
-          <div class="health-sub">Your business is performing better than ${h.percentile}% of similar stores nearby.</div>
-        </div>
-        <div class="ring-wrap">
-          <svg width="96" height="96" viewBox="0 0 96 96">
-            <circle cx="48" cy="48" r="42" fill="none" stroke="rgba(255,255,255,.25)" stroke-width="8"/>
-            <circle cx="48" cy="48" r="42" fill="none" stroke="#ffffff" stroke-width="8" stroke-linecap="round"
-              stroke-dasharray="${ringCircumference}" stroke-dashoffset="${ringOffset}"/>
-          </svg>
-          <div class="ring-score"><div class="num">${h.score}</div><div class="of">/ 100</div></div>
+          <div class="health-eyebrow">Business overview</div>
+          <div class="health-status">${escapeHtml(data.business_name)}</div>
+          <div class="health-sub">Summary based on records entered in your shop. No peer comparison or credit score is calculated.</div>
         </div>
       </div>
       <div class="health-chips">
-        <div class="health-chip"><div class="lbl">Cash Flow</div><div class="val">${escapeHtml(h.cash_flow_status)}</div></div>
-        <div class="health-chip"><div class="lbl">Risk Level</div><div class="val">${escapeHtml(h.risk_level)}</div></div>
-        <div class="health-chip"><div class="lbl">Trend</div><div class="val">↑ ${escapeHtml(h.trend_label)}</div></div>
+        <div class="health-chip"><div class="lbl" data-i18n="Cash Flow">Cash Flow</div><div class="val">${escapeHtml(h.cash_flow_status)}</div></div>
+        <div class="health-chip"><div class="lbl" data-i18n="Recorded sales">Recorded sales</div><div class="val">${data.transactions.filter(t => t.name.startsWith('Sale')).length}</div></div>
+        <div class="health-chip"><div class="lbl" data-i18n="Products">Products</div><div class="val">${data.inventory.total_products}</div></div>
       </div>
     </div>
 
     <div class="span-full stats-grid">
       <div class="stat-card">
         <div class="stat-top"><div class="stat-icon" style="background:#EFF5FF;">${iconSales()}</div></div>
-        <div class="stat-label">Today's Sales</div>
-        <div class="stat-value">${fmtRs(s.todays_sales)}</div>
-        <span class="stat-delta up">▲ ${s.todays_sales_change_pct}% vs yesterday</span>
+        <div class="stat-label" data-i18n="Cash Received Today">Cash Received Today</div>
+        <div class="stat-value">${fmtRs(s.today_cash_in)}</div>
+        <span class="stat-delta ${s.today_vs_yesterday_pct === null || s.today_vs_yesterday_pct >= 0 ? 'up' : 'down'}">${deltaLabel(s.today_vs_yesterday_pct, 'vs yesterday')}</span>
       </div>
       <div class="stat-card">
         <div class="stat-top"><div class="stat-icon" style="background:#E7F9F1;">${iconRevenue()}</div></div>
-        <div class="stat-label">Monthly Revenue</div>
-        <div class="stat-value">${fmtRs(s.monthly_revenue)}</div>
-        <span class="stat-delta up">▲ ${s.monthly_revenue_change_pct}% MoM</span>
+        <div class="stat-label" data-i18n="Cash Received This Month">Cash Received This Month</div>
+        <div class="stat-value">${fmtRs(s.monthly_cash_in)}</div>
+        <span class="stat-delta ${s.month_over_month_cash_in_pct === null || s.month_over_month_cash_in_pct >= 0 ? 'up' : 'down'}">${deltaLabel(s.month_over_month_cash_in_pct, 'vs last month')}</span>
       </div>
       <div class="stat-card">
         <div class="stat-top"><div class="stat-icon" style="background:#FFF4E5;">${iconCash()}</div></div>
-        <div class="stat-label">Available Cash</div>
+        <div class="stat-label" data-i18n="Available Cash">Available Cash</div>
         <div class="stat-value">${fmtRs(s.available_cash)}</div>
-        <span class="stat-delta up">▲ Healthy buffer</span>
+        <span class="stat-delta">Based on recorded entries</span>
       </div>
       <div class="stat-card">
         <div class="stat-top"><div class="stat-icon" style="background:#EFF5FF;">${iconProfit()}</div></div>
-        <div class="stat-label">Net Profit (MTD)</div>
-        <div class="stat-value">${fmtRs(s.net_profit_mtd)}</div>
-        <span class="stat-delta up">▲ ${s.net_profit_change_pct}% MoM</span>
+        <div class="stat-label" data-i18n="Net Cash Flow (MTD)">Net Cash Flow (MTD)</div>
+        <div class="stat-value">${fmtRs(s.net_cash_flow_mtd)}</div>
+        <span class="stat-delta ${s.net_cash_flow_change_pct === null || s.net_cash_flow_change_pct >= 0 ? 'up' : 'down'}">${deltaLabel(s.net_cash_flow_change_pct, 'vs last month')}</span>
       </div>
     </div>
 
     <div class="span-full">
-      <div class="section-head"><div class="section-title">📈 Cash Flow Forecast</div><div class="section-link">30 days</div></div>
+      <div class="section-head"><div class="section-title" data-i18n="Cash Flow Forecast">📈 Cash Flow Forecast</div><div class="section-link" data-i18n="30 days">30 days</div></div>
       <div class="card">
-        <div class="chart-legend">
-          <div class="legend-item"><div class="legend-dot" style="background:#155CE0;"></div>Actual</div>
-          <div class="legend-item"><div class="legend-dot" style="background:#10B77F;"></div>Predicted</div>
-          <div class="legend-item"><div class="legend-dot" style="background:#F59E0B;"></div>Eid demand spike</div>
-        </div>
-        <svg viewBox="0 0 320 130" width="100%" height="130">
-          <defs><linearGradient id="areaFill" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stop-color="#155CE0" stop-opacity="0.22"/>
-            <stop offset="100%" stop-color="#155CE0" stop-opacity="0"/>
-          </linearGradient></defs>
-          <line x1="0" y1="30" x2="320" y2="30" stroke="#E7ECF4" stroke-width="1"/>
-          <line x1="0" y1="65" x2="320" y2="65" stroke="#E7ECF4" stroke-width="1"/>
-          <line x1="0" y1="100" x2="320" y2="100" stroke="#E7ECF4" stroke-width="1"/>
-          <path d="M0,80 L30,74 L60,85 L90,68 L120,72 L150,55" fill="none" stroke="#155CE0" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
-          <path d="M0,80 L30,74 L60,85 L90,68 L120,72 L150,55 L150,130 L0,130 Z" fill="url(#areaFill)" stroke="none"/>
-          <path d="M150,55 L180,60 L210,40 L240,45 L270,20 L300,10 L320,8" fill="none" stroke="#10B77F" stroke-width="3" stroke-dasharray="1 7" stroke-linecap="round" stroke-linejoin="round"/>
-          <circle cx="150" cy="55" r="4.5" fill="#fff" stroke="#155CE0" stroke-width="2.5"/>
-          <circle cx="300" cy="10" r="4" fill="#F59E0B"/>
-          <text x="272" y="4" font-size="9" fill="#F59E0B" font-weight="700" font-family="Inter">Eid ↑</text>
-        </svg>
-        <div class="chart-foot"><span>Today</span><span>+10d</span><span>+20d</span><span>+30d</span></div>
-        <div class="chart-note">${escapeHtml(data.cash_flow_forecast.note)}</div>
+        <div class="chart-note" data-i18n="A forecast is not available yet. This dashboard reports recorded transactions and does not invent predicted cash flow.">A forecast is not available yet. This dashboard reports recorded transactions and does not invent predicted cash flow.</div>
       </div>
     </div>
 
     <div>
-      <div class="section-head"><div class="section-title">📦 Inventory Status</div><div class="section-link" data-view="inventory">Manage</div></div>
+      <div class="section-head"><div class="section-title" data-i18n="Inventory Status">📦 Inventory Status</div><div class="section-link" data-view="inventory" data-i18n="Manage">Manage</div></div>
       <div class="card">
         <div class="inv-row">
-          <div class="inv-metric"><div class="n">${data.inventory.total_products}</div><div class="l">Total products</div></div>
+          <div class="inv-metric"><div class="n">${data.inventory.total_products}</div><div class="l" data-i18n="Total products">Total products</div></div>
           <div class="inv-metric" style="background:#FDEBEC;"><div class="n" style="color:#E5484D;">${data.inventory.low_stock}</div><div class="l" style="color:#E5484D;">Low stock</div></div>
           <div class="inv-metric" style="background:#E7F9F1;"><div class="n" style="color:#0B8F63;">${data.inventory.fast_selling}</div><div class="l" style="color:#0B8F63;">Fast-selling</div></div>
         </div>
@@ -173,24 +157,24 @@ function renderDashboard(data){
     </div>
 
     <div>
-      <div class="section-head"><div class="section-title">🤝 Customer Credit (Udhaar)</div><div class="section-link" data-view="finance">View all</div></div>
+      <div class="section-head"><div class="section-title" data-i18n="Customer Credit (Udhaar)">🤝 Customer Credit (Udhaar)</div><div class="section-link" data-view="finance" data-i18n="View all">View all</div></div>
       <div class="card">
         <div class="big-stat">
-          <div><div class="n">${fmtRs(data.udhaar.total_receivables)}</div><div class="l">Total receivables</div></div>
+          <div><div class="n">${fmtRs(data.udhaar.total_receivables)}</div><div class="l" data-i18n="Total receivables">Total receivables</div></div>
           <div class="overdue-badge">${data.udhaar.overdue_count} overdue</div>
         </div>
         ${data.udhaar.customers.map(c => `
           <div class="cust-row">
-            <div class="cust-avatar">${initials(c.name)}</div>
+            <div class="cust-avatar">${escapeHtml(initials(c.name))}</div>
             <div class="cust-info"><div class="cust-name">${escapeHtml(c.name)}</div><div class="cust-days">${c.days_overdue} days overdue</div></div>
             <div class="cust-amt">${fmtRs(c.amount)}</div>
           </div>`).join('')}
-        <button class="btn-ghost" id="remindersBtn">Send Payment Reminders</button>
+        <button class="btn-ghost" id="remindersBtn" data-i18n="Send Payment Reminders">Send Payment Reminders</button>
       </div>
     </div>
 
     <div>
-      <div class="section-head"><div class="section-title">🧾 Bills & Expenses</div><div class="section-link" data-view="finance">View all</div></div>
+      <div class="section-head"><div class="section-title" data-i18n="Bills & Expenses">🧾 Bills & Expenses</div><div class="section-link" data-view="finance" data-i18n="View all">View all</div></div>
       <div class="card">
         ${data.bills.map(b => `
           <div class="bill-row">
@@ -201,19 +185,8 @@ function renderDashboard(data){
       </div>
     </div>
 
-    <div>
-      <div class="section-head"><div class="section-title">🧠 AI Business Health Breakdown</div></div>
-      <div class="card">
-        ${Object.entries(data.health_breakdown).map(([k,v]) => `
-          <div class="hbar-row">
-            <div class="hbar-top"><div class="hbar-label">${labelize(k)}</div><div class="hbar-score" style="color:${barColor(v)};">${v}</div></div>
-            <div class="hbar-track"><div class="hbar-fill" style="width:${v}%; background:${barColor(v)};"></div></div>
-          </div>`).join('')}
-      </div>
-    </div>
-
     <div class="span-full">
-      <div class="section-head"><div class="section-title">✨ AI Insights</div><div class="section-link">See all</div></div>
+      <div class="section-head"><div class="section-title" data-i18n="AI Insights">✨ AI Insights</div><div class="section-link" data-i18n="See all">See all</div></div>
     </div>
     <div class="span-full hscroll">
       ${data.insights.map(i => `
@@ -225,31 +198,7 @@ function renderDashboard(data){
     </div>
 
     <div class="span-full">
-      <div class="section-head"><div class="section-title">🏛️ Government & Financial Opportunities</div></div>
-      <div class="elig-banner">
-        <div class="elig-ring">
-          <svg width="52" height="52" viewBox="0 0 52 52">
-            <circle cx="26" cy="26" r="22" fill="none" stroke="rgba(255,255,255,.3)" stroke-width="6"/>
-            <circle cx="26" cy="26" r="22" fill="none" stroke="#fff" stroke-width="6" stroke-linecap="round" stroke-dasharray="138.2" stroke-dashoffset="${138.2*(1-data.eligibility.overall_score_pct/100)}"/>
-          </svg>
-          <div class="pct">${data.eligibility.overall_score_pct}%</div>
-        </div>
-        <div><div class="t1">Overall Eligibility Score</div><div class="t2">${escapeHtml(data.eligibility.note)}</div></div>
-      </div>
-    </div>
-    <div class="span-full hscroll">
-      ${data.opportunities.map(o => `
-        <div class="opp-card">
-          <div class="opp-head"><div class="opp-icon" style="background:#EFF5FF;">${iconOpp()}</div><div class="opp-title">${escapeHtml(o.title)}</div></div>
-          <div class="opp-amt">${escapeHtml(o.amount)}</div>
-          <div class="opp-meta">Docs needed<b>${o.docs_needed}</b></div>
-          <div class="opp-meta">Approval chance<b>${escapeHtml(o.approval_chance)}</b></div>
-          <button class="opp-btn">Apply Now</button>
-        </div>`).join('')}
-    </div>
-
-    <div class="span-full">
-      <div class="section-head"><div class="section-title">🕘 Recent Transactions</div><div class="section-link" data-view="finance">View all</div></div>
+      <div class="section-head"><div class="section-title" data-i18n="Recent Transactions">🕘 Recent Transactions</div><div class="section-link" data-view="finance" data-i18n="View all">View all</div></div>
       <div class="card">
         ${data.transactions.map(t => `
           <div class="tx-row">
@@ -290,6 +239,19 @@ function renderInventoryView(data){
         </div>
         <button class="btn-primary" id="addProductBtn">+ Add product</button>
       </div>
+    </div>
+
+    <div class="span-full card">
+      <div class="section-head">
+        <div class="section-title">🤝 Customers</div>
+        <button class="btn-primary" id="customer-add-open" type="button">+ Add customer</button>
+      </div>
+      <div class="form-grid" id="inventory-customer-form" style="display:none;">
+        <div class="field"><label>Name</label><input id="inventory-customer-name"></div>
+        <div class="field"><label>Phone</label><input id="inventory-customer-phone" inputmode="tel"></div>
+        <button class="btn-primary" id="inventory-customer-save" type="button">Save customer</button>
+      </div>
+      <div id="inventory-customer-list" class="empty-row">Loading customers…</div>
     </div>
 
     <div class="span-full card" id="addProductForm" style="display:none;">
@@ -351,7 +313,7 @@ function renderInventoryView(data){
       btn.addEventListener('click', async () => {
         if(!confirm('Delete this product?')) return;
         try{
-          const res = await fetch('/api/products/' + btn.dataset.id, { method: 'DELETE' });
+          const res = await apiFetch('/api/products/' + btn.dataset.id, { method: 'DELETE' });
           if(!res.ok) throw new Error('failed');
           await loadDashboard();
           renderView('inventory');
@@ -386,7 +348,7 @@ function renderInventoryView(data){
       return;
     }
     try{
-      const res = await fetch('/api/products', {
+      const res = await apiFetch('/api/products', {
         method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(payload)
       });
       const result = await res.json();
@@ -398,12 +360,182 @@ function renderInventoryView(data){
       errEl.style.display = 'block';
     }
   });
+  document.getElementById('customer-add-open').addEventListener('click', () => {
+    const form = document.getElementById('inventory-customer-form');
+    form.style.display = form.style.display === 'none' ? 'grid' : 'none';
+  });
+  document.getElementById('inventory-customer-save').addEventListener('click', async () => {
+    const name = document.getElementById('inventory-customer-name').value.trim();
+    if(!name) return;
+    const response = await apiFetch('/api/customers', {
+      method: 'POST',
+      headers: {'Content-Type':'application/json'},
+      body: JSON.stringify({name, phone: document.getElementById('inventory-customer-phone').value.trim()}),
+    });
+    if(!response.ok){
+      document.getElementById('inventory-customer-list').textContent =
+        (await response.json()).error || 'Could not save customer.';
+      return;
+    }
+    await loadDashboard();
+    renderView('inventory');
+  });
+  apiFetch('/api/customers').then(response => {
+    if(!response.ok) throw new Error('Could not load customers.');
+    return response.json();
+  }).then(result => {
+    document.getElementById('inventory-customer-list').innerHTML = result.customers.length
+      ? result.customers.map(c => `<div class="cust-row"><span class="cust-name">${escapeHtml(c.name)}</span><span>${escapeHtml(c.phone || '')}</span></div>`).join('')
+      : 'No customers added yet.';
+  }).catch(() => {
+    document.getElementById('inventory-customer-list').textContent = 'Could not load customers.';
+  });
 }
 
 // ==================================================================
 // FINANCE VIEW
 // ==================================================================
+function bindBusinessOperations(data, productOptions){
+  function addLine(container, canRemove){
+    const row = document.createElement('div');
+    row.className = 'form-grid order-line';
+    row.innerHTML = `
+      <div class="field"><label>Product</label><select class="order-product">${productOptions}</select></div>
+      <div class="field"><label>Qty</label><input class="order-quantity" type="number" min="1" value="1"></div>
+      <div class="field"><label>Unit price / cost (NPR)</label><input class="order-price" type="number" min="0" step="0.01"></div>
+      ${canRemove ? '<button class="row-delete order-remove" type="button" title="Remove line">×</button>' : ''}
+    `;
+    const productSelect = row.querySelector('.order-product');
+    const priceInput = row.querySelector('.order-price');
+    const setDefaultPrice = () => {
+      const option = productSelect.selectedOptions[0];
+      priceInput.value = option ? option.dataset.price : '';
+    };
+    productSelect.addEventListener('change', setDefaultPrice);
+    setDefaultPrice();
+    const remove = row.querySelector('.order-remove');
+    if(remove) remove.addEventListener('click', () => row.remove());
+    container.appendChild(row);
+  }
+
+  const saleLines = document.getElementById('sale-order-lines');
+  const purchaseLines = document.getElementById('purchase-order-lines');
+  addLine(saleLines, false);
+  addLine(purchaseLines, false);
+  document.getElementById('sale-add-line').addEventListener('click', () => addLine(saleLines, true));
+  document.getElementById('purchase-add-line').addEventListener('click', () => addLine(purchaseLines, true));
+
+  async function saveOrder(kind){
+    const sale = kind === 'sale';
+    const error = document.getElementById(`${kind}-error`);
+    error.style.display = 'none';
+    const items = [...document.querySelectorAll(`#${kind}-order-lines .order-line`)].map(row => ({
+      product_id: row.querySelector('.order-product').value,
+      quantity: row.querySelector('.order-quantity').value,
+      [sale ? 'unit_price' : 'unit_cost']: row.querySelector('.order-price').value,
+    }));
+    const payload = sale ? {
+      customer_name: document.getElementById('sale-customer').value.trim(),
+      status: document.getElementById('sale-status').value,
+      items,
+    } : {
+      supplier_name: document.getElementById('purchase-supplier').value,
+      status: document.getElementById('purchase-status').value,
+      items,
+    };
+    try{
+      const response = await apiFetch(`/api/${sale ? 'sales' : 'purchases'}`, {
+        method: 'POST',
+        headers: {'Content-Type':'application/json'},
+        body: JSON.stringify(payload),
+      });
+      const result = await response.json();
+      if(!response.ok) throw new Error(result.error || 'Could not save order.');
+      if(sale){
+        const resultEl = document.getElementById('sale-result');
+        resultEl.innerHTML = `Sale saved. <a href="/api/sales/${result.sale.id}/invoice.pdf" target="_blank" rel="noopener">Download invoice PDF</a>`;
+        resultEl.style.display = 'block';
+      }
+      await loadDashboard();
+      renderView('finance');
+    }catch(err){
+      error.textContent = err.message;
+      error.style.display = 'block';
+    }
+  }
+  document.getElementById('sale-save').addEventListener('click', () => saveOrder('sale'));
+  document.getElementById('purchase-save').addEventListener('click', () => saveOrder('purchase'));
+
+  async function loadLists(){
+    const [supplierResponse, customerResponse, salesResponse, purchaseResponse] = await Promise.all([
+      apiFetch('/api/suppliers'), apiFetch('/api/customers'),
+      apiFetch('/api/sales'), apiFetch('/api/purchases'),
+    ]);
+    for(const response of [supplierResponse, customerResponse, salesResponse, purchaseResponse]){
+      if(!response.ok) throw new Error('Could not load business records.');
+    }
+    const [supplierData, customerData, salesData, purchaseData] = await Promise.all([
+      supplierResponse.json(), customerResponse.json(), salesResponse.json(), purchaseResponse.json(),
+    ]);
+    const supplierSelect = document.getElementById('purchase-supplier');
+    supplierSelect.innerHTML = supplierData.suppliers.map(s =>
+      `<option value="${escapeHtml(s.name)}">${escapeHtml(s.name)}</option>`
+    ).join('');
+    if(!supplierData.suppliers.length) supplierSelect.innerHTML = '<option value="">Add a supplier first</option>';
+    document.getElementById('supplier-list').innerHTML = supplierData.suppliers.length
+      ? supplierData.suppliers.map(s => `<div class="cust-row"><span class="cust-name">${escapeHtml(s.name)}</span><span>${escapeHtml(s.phone || '')}</span><span>${fmtRs(s.balance_paisa / 100)} payable</span></div>`).join('')
+      : 'No suppliers added yet.';
+    document.getElementById('customer-list').innerHTML = customerData.customers.length
+      ? customerData.customers.map(c => `<div class="cust-row"><span class="cust-name">${escapeHtml(c.name)}</span><span>${escapeHtml(c.phone || '')}</span></div>`).join('')
+      : 'No customers added yet.';
+    document.getElementById('sales-list').innerHTML = salesData.sales.length
+      ? salesData.sales.map(s => `<div class="tx-row"><span>${escapeHtml(s.customer_name)} · ${escapeHtml(s.status)}</span><strong>${fmtRs(s.total_paisa / 100)}</strong><a href="/api/sales/${s.id}/invoice.pdf" target="_blank" rel="noopener">Invoice PDF</a></div>`).join('')
+      : 'No sales recorded.';
+    document.getElementById('purchases-list').innerHTML = purchaseData.purchases.length
+      ? purchaseData.purchases.map(p => `<div class="tx-row"><span>${escapeHtml(p.supplier_name)} · ${escapeHtml(p.status)}</span><strong>${fmtRs(p.total_paisa / 100)}</strong></div>`).join('')
+      : 'No purchases recorded.';
+  }
+
+  document.getElementById('supplier-save').addEventListener('click', async () => {
+    const name = document.getElementById('supplier-name').value.trim();
+    if(!name) return;
+    const response = await apiFetch('/api/suppliers', {
+      method: 'POST',
+      headers: {'Content-Type':'application/json'},
+      body: JSON.stringify({name, phone: document.getElementById('supplier-phone').value.trim()}),
+    });
+    if(!response.ok){
+      document.getElementById('supplier-list').textContent = (await response.json()).error || 'Could not save supplier.';
+      return;
+    }
+    await loadDashboard();
+    renderView('finance');
+  });
+  document.getElementById('customer-save').addEventListener('click', async () => {
+    const name = document.getElementById('customer-name').value.trim();
+    if(!name) return;
+    const response = await apiFetch('/api/customers', {
+      method: 'POST',
+      headers: {'Content-Type':'application/json'},
+      body: JSON.stringify({name, phone: document.getElementById('customer-phone').value.trim()}),
+    });
+    if(!response.ok){
+      document.getElementById('customer-list').textContent = (await response.json()).error || 'Could not save customer.';
+      return;
+    }
+    await loadDashboard();
+    renderView('finance');
+  });
+  loadLists().catch(err => {
+    console.error(err);
+    document.getElementById('sales-list').textContent = 'Could not load business records.';
+  });
+}
+
 function renderFinanceView(data){
+  const productOptions = (data.products || []).map(p =>
+    `<option value="${p.id}" data-price="${p.price}">${escapeHtml(p.name)} (${p.stock_qty} in stock)</option>`
+  ).join('');
   const html = `
     <div class="span-full">
       <div class="view-head">
@@ -412,6 +544,51 @@ function renderFinanceView(data){
           <div class="view-sub">Udhaar, bills and every transaction in one place</div>
         </div>
         <button class="btn-primary" id="addTxnBtn">+ Add transaction</button>
+      </div>
+    </div>
+
+    <div class="span-full card">
+      <div class="section-title">🧾 Sales and purchases</div>
+      <div class="form-grid" style="margin-top:14px;">
+        <div class="card">
+          <div class="section-title">Record a sale</div>
+          <div class="field"><label>Customer</label><input id="sale-customer" placeholder="Customer name"></div>
+          <div id="sale-order-lines"></div>
+          <button class="btn-ghost-inline" id="sale-add-line" type="button">+ Add product</button>
+          <div class="field"><label>Payment</label><select id="sale-status"><option value="paid">Paid</option><option value="unpaid">Udhaar (unpaid)</option></select></div>
+          <button class="btn-primary" id="sale-save" type="button">Save sale</button>
+          <div class="form-error" id="sale-error" style="display:none;"></div>
+          <div class="form-success" id="sale-result" style="display:none;"></div>
+        </div>
+        <div class="card">
+          <div class="section-title">Record a purchase</div>
+          <div class="field"><label>Supplier</label><select id="purchase-supplier"></select></div>
+          <div id="purchase-order-lines"></div>
+          <button class="btn-ghost-inline" id="purchase-add-line" type="button">+ Add product</button>
+          <div class="field"><label>Payment</label><select id="purchase-status"><option value="paid">Paid</option><option value="unpaid">Payable</option></select></div>
+          <button class="btn-primary" id="purchase-save" type="button">Save purchase</button>
+          <div class="form-error" id="purchase-error" style="display:none;"></div>
+        </div>
+      </div>
+      <div class="form-grid" style="margin-top:14px;">
+        <div class="card">
+          <div class="section-title">Suppliers</div>
+          <div class="field"><label>Supplier name</label><input id="supplier-name"></div>
+          <div class="field"><label>Phone</label><input id="supplier-phone" inputmode="tel"></div>
+          <button class="btn-primary" id="supplier-save" type="button">Add supplier</button>
+          <div id="supplier-list" class="empty-row">Loading suppliers…</div>
+        </div>
+        <div class="card">
+          <div class="section-title">Customers</div>
+          <div class="field"><label>Customer name</label><input id="customer-name"></div>
+          <div class="field"><label>Phone</label><input id="customer-phone" inputmode="tel"></div>
+          <button class="btn-primary" id="customer-save" type="button">Add customer</button>
+          <div id="customer-list" class="empty-row">Loading customers…</div>
+        </div>
+      </div>
+      <div class="form-grid" style="margin-top:14px;">
+        <div class="card"><div class="section-title">Sales</div><div id="sales-list" class="empty-row">Loading sales…</div></div>
+        <div class="card"><div class="section-title">Purchases</div><div id="purchases-list" class="empty-row">Loading purchases…</div></div>
       </div>
     </div>
 
@@ -458,7 +635,7 @@ function renderFinanceView(data){
         <div id="udhaarList">
           ${data.udhaar.customers.length === 0 ? '<div class="empty-row">No outstanding udhaar 🎉 — tap "+ Add" to record one</div>' : data.udhaar.customers.map(c => `
             <div class="cust-row">
-              <div class="cust-avatar">${initials(c.name)}</div>
+              <div class="cust-avatar">${escapeHtml(initials(c.name))}</div>
               <div class="cust-info"><div class="cust-name">${escapeHtml(c.name)}</div><div class="cust-days" style="${c.days_overdue===0?'color:var(--emerald-dark);':''}">${c.days_overdue > 0 ? c.days_overdue + ' days overdue' : 'Not yet due'}</div></div>
               <div class="cust-amt">${fmtRs(c.amount)}</div>
               <button class="row-mark-paid" data-name="${escapeHtml(c.name)}">Mark paid</button>
@@ -508,12 +685,13 @@ function renderFinanceView(data){
     </div>
   `;
   document.getElementById('dashboardGrid').innerHTML = html;
+  bindBusinessOperations(data, productOptions);
 
   // ---- mark udhaar paid ----
   document.querySelectorAll('.row-mark-paid[data-name]').forEach(btn => {
     btn.addEventListener('click', async () => {
       try{
-        const res = await fetch('/api/udhaar/pay', {
+        const res = await apiFetch('/api/udhaar/pay', {
           method: 'POST', headers: {'Content-Type':'application/json'},
           body: JSON.stringify({ name: btn.dataset.name })
         });
@@ -530,7 +708,7 @@ function renderFinanceView(data){
   document.querySelectorAll('.row-mark-paid[data-bill-name]').forEach(btn => {
     btn.addEventListener('click', async () => {
       try{
-        const res = await fetch('/api/bills/pay', {
+        const res = await apiFetch('/api/bills/pay', {
           method: 'POST', headers: {'Content-Type':'application/json'},
           body: JSON.stringify({ name: btn.dataset.billName })
         });
@@ -562,7 +740,7 @@ function renderFinanceView(data){
       return;
     }
     try{
-      const res = await fetch('/api/transactions', {
+      const res = await apiFetch('/api/transactions', {
         method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(payload)
       });
       const result = await res.json();
@@ -594,7 +772,7 @@ function renderFinanceView(data){
       return;
     }
     try{
-      const res = await fetch('/api/udhaar', {
+      const res = await apiFetch('/api/udhaar', {
         method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(payload)
       });
       const result = await res.json();
@@ -627,7 +805,7 @@ function renderFinanceView(data){
       return;
     }
     try{
-      const res = await fetch('/api/bills', {
+      const res = await apiFetch('/api/bills', {
         method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(payload)
       });
       const result = await res.json();
@@ -680,7 +858,7 @@ function renderProfileView(data){
       business_name: document.getElementById('pr-biz').value.trim(),
     };
     try{
-      const res = await fetch('/api/profile', {
+      const res = await apiFetch('/api/profile', {
         method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(payload)
       });
       const result = await res.json();
@@ -756,10 +934,10 @@ async function sendAsk(question){
   body.scrollTop = body.scrollHeight;
 
   try{
-    const res = await fetch('/api/ask', {
+    const res = await apiFetch('/api/ask', {
       method:'POST',
       headers:{'Content-Type':'application/json'},
-      body: JSON.stringify({question, lang:'en'})
+      body: JSON.stringify({question, lang:currentLanguage})
     });
     const data = await res.json();
     thinking.remove();
@@ -810,7 +988,7 @@ async function sendUrdu(question){
   body.scrollTop = body.scrollHeight;
 
   try{
-    const res = await fetch('/api/ask', {
+    const res = await apiFetch('/api/ask', {
       method:'POST',
       headers:{'Content-Type':'application/json'},
       body: JSON.stringify({question, lang:'ur'})
@@ -887,15 +1065,229 @@ loadDashboard();
 
 const languageToggle = document.getElementById('languageToggle');
 const languageKey = 'karobar-language';
-let currentLanguage = localStorage.getItem(languageKey) || 'en';
+let currentLanguage = localStorage.getItem(languageKey) === 'ne' ? 'ne' : 'en';
+const originalTextContent = new WeakMap();
+const originalI18nTextNodes = new WeakMap();
+const originalPlaceholders = new WeakMap();
+const nepaliText = {
+  'Welcome back 👋': 'फेरि स्वागत छ 👋',
+  'Assalam-o-Alaikum 👋': 'नमस्ते 👋',
+  'Dashboard': 'ड्यासबोर्ड',
+  'Inventory': 'भण्डार',
+  'Finance': 'वित्त',
+  'AI Advisor': 'एआई सल्लाहकार',
+  'Profile': 'प्रोफाइल',
+  'Log out': 'लगआउट',
+  'Business Health Score': 'व्यवसाय स्वास्थ्य स्कोर',
+  'Cash Flow': 'नगद प्रवाह',
+  'Cash Flow Forecast': 'नगद प्रवाह पूर्वानुमान',
+  '30 days': '३० दिन',
+  'A forecast is not available yet. This dashboard reports recorded transactions and does not invent predicted cash flow.': 'पूर्वानुमान उपलब्ध छैन। यहाँ दर्ता भएका कारोबार मात्र देखाइन्छ।',
+  'Inventory Status': 'भण्डार अवस्था',
+  'Total products': 'कुल सामान',
+  'Customer Credit (Udhaar)': 'ग्राहक उधारो',
+  'Total receivables': 'कुल उठाउनुपर्ने',
+  'Send Payment Reminders': 'भुक्तानी सम्झाउनुहोस्',
+  'Bills & Expenses': 'बिल तथा खर्च',
+  'AI Insights': 'एआई सुझाव',
+  'Recent Transactions': 'हालका कारोबार',
+  'See all': 'सबै हेर्नुहोस्',
+  'Business overview': 'व्यवसायको विवरण',
+  'Summary based on records entered in your shop. No peer comparison or credit score is calculated.': 'तपाईंले राखेका विवरणमा आधारित सारांश। अरूसँग तुलना वा ऋण स्कोर निकालिएको छैन।',
+  'Recorded sales': 'दर्ता भएका बिक्री',
+  'Products': 'सामान',
+  '📈 Cash Flow Forecast': '📈 नगद प्रवाह पूर्वानुमान',
+  '📦 Inventory Status': '📦 भण्डार अवस्था',
+  '🤝 Customer Credit (Udhaar)': '🤝 ग्राहक उधारो',
+  '🧾 Bills & Expenses': '🧾 बिल तथा खर्च',
+  '✨ AI Insights': '✨ एआई सुझाव',
+  '🕘 Recent Transactions': '🕘 हालका कारोबार',
+  'Manage': 'व्यवस्थापन',
+  'View all': 'सबै हेर्नुहोस्',
+  'Cash Received Today': 'आज प्राप्त नगद',
+  'Cash Received This Month': 'यो महिना प्राप्त नगद',
+  'Available Cash': 'उपलब्ध नगद',
+  'Net Cash Flow (MTD)': 'खुद नगद प्रवाह (यो महिना)',
+  'Based on recorded entries': 'दर्ता गरिएका विवरणमा आधारित',
+  'No comparison vs yesterday': 'हिजोसँग तुलना गर्न तथ्याङ्क छैन',
+  'No comparison vs last month': 'अघिल्लो महिनासँग तुलना गर्न तथ्याङ्क छैन',
+  '📦 Inventory': '📦 भण्डार',
+  '👤 Profile': '👤 प्रोफाइल',
+  '💰 Finance': '💰 वित्त',
+  'Sales and purchases': 'बिक्री तथा खरिद',
+  'Record a sale': 'बिक्री दर्ता गर्नुहोस्',
+  'Record a purchase': 'खरिद दर्ता गर्नुहोस्',
+  'Add supplier': 'आपूर्तिकर्ता थप्नुहोस्',
+  'Add customer': 'ग्राहक थप्नुहोस्',
+  'Suppliers': 'आपूर्तिकर्ताहरू',
+  'Customers': 'ग्राहकहरू',
+  'Sales': 'बिक्री',
+  'Purchases': 'खरिद',
+  'Save sale': 'बिक्री सुरक्षित गर्नुहोस्',
+  'Save purchase': 'खरिद सुरक्षित गर्नुहोस्',
+  'Save customer': 'ग्राहक सुरक्षित गर्नुहोस्',
+  'Invoice PDF': 'बिल PDF',
+  'Risk Level': 'जोखिम स्तर',
+  'Trend': 'प्रवृत्ति',
+  "Today's Sales": 'आजको बिक्री',
+  'Monthly Revenue': 'मासिक आम्दानी',
+  'Available Cash': 'उपलब्ध नगद',
+  'Net Profit (MTD)': 'खुद नाफा (यो महिना)',
+  'Cash Flow Forecast': 'नगद प्रवाह पूर्वानुमान',
+  'Actual': 'वास्तविक',
+  'Predicted': 'अनुमानित',
+  'Inventory Status': 'भण्डार अवस्था',
+  'Manage': 'व्यवस्थापन',
+  'Total products': 'कुल सामान',
+  'Low stock': 'कम मौज्दात',
+  'Fast-selling': 'छिटो बिक्री',
+  'Customer Credit (Udhaar)': 'ग्राहक उधारो',
+  'View all': 'सबै हेर्नुहोस्',
+  'Total receivables': 'कुल उठाउनुपर्ने',
+  'Bills & Expenses': 'बिल तथा खर्च',
+  'Recent Transactions': 'हालका कारोबार',
+  'All Transactions': 'सबै कारोबार',
+  'AI Insights': 'एआई सुझाव',
+  'Government & Financial Opportunities': 'सरकारी तथा वित्तीय अवसर',
+  'Overall Eligibility Score': 'समग्र योग्यता स्कोर',
+  'Cash Received Today': 'आज प्राप्त नगद',
+  'Cash Received This Month': 'यो महिना प्राप्त नगद',
+  'Net Cash Flow (MTD)': 'खुद नगद प्रवाह (यो महिना)',
+  'Based on recorded entries': 'दर्ता गरिएका विवरणमा आधारित',
+  'No comparison vs yesterday': 'हिजोसँग तुलना गर्न तथ्याङ्क छैन',
+  'No comparison vs last month': 'अघिल्लो महिनासँग तुलना गर्न तथ्याङ्क छैन',
+  'Add product': 'सामान थप्नुहोस्',
+  'Save product': 'सामान सुरक्षित गर्नुहोस्',
+  'Search products...': 'सामान खोज्नुहोस्...',
+  'Product': 'सामान',
+  'Category': 'वर्ग',
+  'Stock': 'मौज्दात',
+  'Reorder at': 'पुनः अर्डर सीमा',
+  'Price': 'मूल्य',
+  'Status': 'अवस्था',
+  'Finance': 'वित्त',
+  'Udhaar, bills and every transaction in one place': 'उधारो, बिल र कारोबार एउटै ठाउँमा',
+  'Add transaction': 'कारोबार थप्नुहोस्',
+  'Sales and purchases': 'बिक्री तथा खरिद',
+  'Record a sale': 'बिक्री दर्ता गर्नुहोस्',
+  'Business overview': 'व्यवसायको विवरण',
+  'Summary based on records entered in your shop. No peer comparison or credit score is calculated.': 'तपाईंले राखेका विवरणमा आधारित सारांश। अरूसँग तुलना वा ऋण स्कोर निकालिएको छैन।',
+  'Recorded sales': 'दर्ता भएका बिक्री',
+  'Products': 'सामान',
+  'Cash Flow Forecast': 'नगद प्रवाह पूर्वानुमान',
+  '30 days': '३० दिन',
+  'A forecast is not available yet. This dashboard reports recorded transactions and does not invent predicted cash flow.': 'पूर्वानुमान उपलब्ध छैन। यहाँ दर्ता भएका कारोबार मात्र देखाइन्छ।',
+  '📈 Cash Flow Forecast': '📈 नगद प्रवाह पूर्वानुमान',
+  'Send Payment Reminders': 'भुक्तानी सम्झाउनुहोस्',
+  'See all': 'सबै हेर्नुहोस्',
+  'GET STARTED': 'सुरु गर्नुहोस्',
+  'Go to Inventory': 'भण्डारमा जानुहोस्',
+  'Go to Finance': 'वित्तमा जानुहोस्',
+  'Add your products in Inventory to start tracking stock levels.': 'मौज्दात राख्न भण्डारमा सामान थप्नुहोस्।',
+  'Log a sale or expense in Finance to start building your cash flow picture.': 'नगद प्रवाह हेर्न वित्तमा बिक्री वा खर्च दर्ता गर्नुहोस्।',
+  'Recorded sales': 'दर्ता भएका बिक्री',
+  'Products': 'सामान',
+  'Invoice PDF': 'बिल PDF',
+  'Based on recorded entries': 'दर्ता गरिएका विवरणमा आधारित',
+  'No transactions yet': 'अहिलेसम्म कारोबार छैन',
+  'Customer': 'ग्राहक',
+  'Add product': 'सामान थप्नुहोस्',
+  'Payment': 'भुक्तानी',
+  'Paid': 'भुक्तानी भयो',
+  'Udhaar (unpaid)': 'उधारो (भुक्तानी बाँकी)',
+  'Save sale': 'बिक्री सुरक्षित गर्नुहोस्',
+  'Record a purchase': 'खरिद दर्ता गर्नुहोस्',
+  'Supplier': 'आपूर्तिकर्ता',
+  'Payable': 'तिर्न बाँकी',
+  'Save purchase': 'खरिद सुरक्षित गर्नुहोस्',
+  'Suppliers': 'आपूर्तिकर्ताहरू',
+  'Supplier name': 'आपूर्तिकर्ताको नाम',
+  'Phone': 'फोन',
+  'Add supplier': 'आपूर्तिकर्ता थप्नुहोस्',
+  'Customers': 'ग्राहकहरू',
+  'Customer name': 'ग्राहकको नाम',
+  'Add customer': 'ग्राहक थप्नुहोस्',
+  'Sales': 'बिक्री',
+  'Purchases': 'खरिद',
+  'Description': 'विवरण',
+  'Amount (Rs)': 'रकम (ने.रु.)',
+  'Type': 'प्रकार',
+  'Money in': 'आम्दानी',
+  'Money out': 'खर्च',
+  'Save transaction': 'कारोबार सुरक्षित गर्नुहोस्',
+  'Owner name': 'मालिकको नाम',
+  'Business name': 'व्यवसायको नाम',
+  'Save changes': 'परिवर्तन सुरक्षित गर्नुहोस्',
+  'Loading your dashboard…': 'ड्यासबोर्ड लोड हुँदैछ…',
+  'Loading suppliers…': 'आपूर्तिकर्ता लोड हुँदैछन्…',
+  'Loading customers…': 'ग्राहक लोड हुँदैछन्…',
+  'Loading sales…': 'बिक्री विवरण लोड हुँदैछ…',
+  'Loading purchases…': 'खरिद विवरण लोड हुँदैछ…',
+  'No suppliers added yet.': 'आपूर्तिकर्ता थपिएको छैन।',
+  'No customers added yet.': 'ग्राहक थपिएको छैन।',
+  'No sales recorded.': 'बिक्री दर्ता भएको छैन।',
+  'No purchases recorded.': 'खरिद दर्ता भएको छैन।',
+  'Name': 'नाम',
+  'Qty': 'परिमाण',
+  'Unit price / cost (NPR)': 'एकाइ मूल्य / लागत (ने.रु.)',
+  'Cancel': 'रद्द गर्नुहोस्',
+  'Mark paid': 'भुक्तानी दर्ता गर्नुहोस्',
+  'Save': 'सुरक्षित गर्नुहोस्',
+  'Add': 'थप्नुहोस्',
+};
 
 function applyLanguage(language){
-  currentLanguage = language;
+  currentLanguage = language === 'ne' ? 'ne' : 'en';
   localStorage.setItem(languageKey, language);
   document.documentElement.lang = language === 'ne' ? 'ne' : 'en';
-  const greet = document.querySelector('.greet-label');
-  if(greet) greet.textContent = language === 'ne' ? 'नमस्ते 👋' : 'Welcome back 👋';
-  if(languageToggle) languageToggle.textContent = language === 'ne' ? 'EN' : 'ने';
+  if(languageToggle) languageToggle.textContent = currentLanguage === 'ne' ? 'EN' : 'ने';
+  if(DASHBOARD_DATA) renderView(ACTIVE_VIEW);
+}
+
+function translateApp(){
+  document.querySelectorAll('[data-i18n]').forEach(el => {
+    const key = el.dataset.i18n;
+    const original = el.dataset.originalI18n || key;
+    el.dataset.originalI18n = original;
+    const translated = currentLanguage === 'ne' ? nepaliText[original] : original;
+    if(translated) {
+      const textNodes = [...el.childNodes].filter(
+        child => child.nodeType === Node.TEXT_NODE && child.nodeValue.trim()
+      );
+      const labelNode = textNodes[textNodes.length - 1];
+      if(labelNode){
+        if(!originalI18nTextNodes.has(labelNode)){
+          originalI18nTextNodes.set(labelNode, labelNode.nodeValue);
+        }
+        labelNode.nodeValue = originalI18nTextNodes.get(labelNode).replace(original, translated);
+      }else if(!el.children.length){
+        el.textContent = translated;
+      }
+    }
+  });
+  const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  let node;
+  while((node = walker.nextNode())){
+    if(node.parentElement?.closest('[data-i18n]')) continue;
+    if(!originalTextContent.has(node)) originalTextContent.set(node, node.nodeValue);
+    const original = originalTextContent.get(node);
+    if(currentLanguage !== 'ne'){
+      node.nodeValue = original;
+      continue;
+    }
+    const text = node.nodeValue.trim();
+    if(nepaliText[text]){
+      node.nodeValue = node.nodeValue.replace(text, nepaliText[text]);
+    }
+  }
+  document.querySelectorAll('[placeholder]').forEach(el => {
+    if(!originalPlaceholders.has(el)) originalPlaceholders.set(el, el.getAttribute('placeholder'));
+    const placeholder = originalPlaceholders.get(el);
+    el.setAttribute(
+      'placeholder',
+      currentLanguage === 'ne' && nepaliText[placeholder] ? nepaliText[placeholder] : placeholder
+    );
+  });
 }
 
 if(languageToggle){

@@ -1,4 +1,5 @@
 import os
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -10,7 +11,7 @@ os.environ["SECRET_KEY"] = "test-only-secret-key-value-that-is-long-enough"
 os.environ["DATABASE_URL"] = "sqlite:///" + os.path.join(TEST_DIR.name, "test.db")
 os.environ["FLASK_DEBUG"] = "false"
 
-from app import app, db  # noqa: E402
+from app import app, db, User  # noqa: E402
 
 
 class ApplicationTests(unittest.TestCase):
@@ -33,11 +34,26 @@ class ApplicationTests(unittest.TestCase):
         self.client = app.test_client()
 
     def signup(self, email):
+        self.client.get("/signup")
+        with self.client.session_transaction() as session:
+            token = session["_csrf_token"]
         return self.client.post(
             "/signup",
-            data={"name": "Test Owner", "email": email, "password": "test-password"},
+            data={
+                "name": "Test Owner",
+                "email": email,
+                "password": "test-password",
+                "_csrf_token": token,
+            },
             follow_redirects=False,
         )
+
+    def csrf_headers(self):
+        with self.client.session_transaction() as session:
+            return {"X-CSRF-Token": session["_csrf_token"]}
+
+    def post_json(self, path, payload):
+        return self.client.post(path, json=payload, headers=self.csrf_headers())
 
     def test_secret_key_is_required_and_debug_is_off_by_default(self):
         for key in (None, "too-short", "replace-with-a-random-secret-of-at-least-32-characters"):
@@ -61,56 +77,137 @@ class ApplicationTests(unittest.TestCase):
         self.assertTrue(app.config["SESSION_COOKIE_HTTPONLY"])
         self.assertEqual(app.config["SESSION_COOKIE_SAMESITE"], "Lax")
 
+    def test_migration_upgrades_existing_accounts_without_deleting_them(self):
+        database_path = os.path.join(TEST_DIR.name, "legacy.db")
+        with sqlite3.connect(database_path) as connection:
+            connection.execute(
+                "CREATE TABLE users (id INTEGER PRIMARY KEY, name VARCHAR(120) NOT NULL, "
+                "email VARCHAR(120) NOT NULL UNIQUE, password_hash VARCHAR(255) NOT NULL, "
+                "created_at DATETIME)"
+            )
+            connection.execute(
+                "INSERT INTO users (id, name, email, password_hash) "
+                "VALUES (1, 'Existing Owner', 'existing@example.com', 'hash')"
+            )
+        env = os.environ.copy()
+        env["DATABASE_URL"] = "sqlite:///" + database_path
+        env["SECRET_KEY"] = "migration-test-secret-key-is-long-enough"
+        result = subprocess.run(
+            [sys.executable, "-m", "flask", "--app", "app", "db", "upgrade"],
+            cwd=os.path.dirname(os.path.dirname(__file__)),
+            env=env,
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        with sqlite3.connect(database_path) as connection:
+            user = connection.execute("SELECT name, email, role FROM users WHERE id=1").fetchone()
+            self.assertEqual(user, ("Existing Owner", "existing@example.com", "owner"))
+            self.assertIsNotNone(connection.execute(
+                "SELECT name FROM sqlite_master WHERE type='table' AND name='sales'"
+            ).fetchone())
+            self.assertIn(
+                "supplier_id",
+                {row[1] for row in connection.execute("PRAGMA table_info(purchases)")},
+            )
+            self.assertIn(
+                "sale_id",
+                {row[1] for row in connection.execute("PRAGMA table_info(udhaar_customers)")},
+            )
+
     def test_api_requires_authentication(self):
+        self.client.get("/signup")
         response = self.client.get("/api/dashboard")
         self.assertEqual(response.status_code, 401)
 
+    def test_mutating_requests_require_csrf_token(self):
+        self.signup("csrf@example.com")
+        response = self.client.post("/api/transactions", json={"name": "Sale", "amount": "1", "direction": "in"})
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("CSRF", response.get_json()["error"])
+
+    def test_non_owner_role_cannot_mutate_business_records(self):
+        self.signup("viewer@example.com")
+        with app.app_context():
+            user = User.query.filter_by(email="viewer@example.com").first()
+            user.role = "viewer"
+            db.session.commit()
+        response = self.post_json(
+            "/api/transactions", {"name": "Cash", "amount": "10", "direction": "in"}
+        )
+        self.assertEqual(response.status_code, 403)
+
     def test_shop_data_is_isolated_between_accounts(self):
         self.assertEqual(self.signup("first@example.com").status_code, 302)
-        created = self.client.post(
-            "/api/products",
-            json={"name": "Rice", "stock_qty": 5, "reorder_level": 1, "price": 100},
+        created = self.post_json(
+            "/api/products", {"name": "Rice", "stock_qty": 5, "reorder_level": 1, "price": 100}
         )
         self.assertEqual(created.status_code, 200)
         product_id = created.get_json()["product"]["id"]
 
-        self.client.get("/logout")
+        self.client.post("/logout", headers=self.csrf_headers())
         self.assertEqual(self.signup("second@example.com").status_code, 302)
         dashboard = self.client.get("/api/dashboard")
         self.assertEqual(dashboard.status_code, 200)
         self.assertEqual(dashboard.get_json()["products"], [])
-        self.assertEqual(self.client.delete(f"/api/products/{product_id}").status_code, 404)
+        self.assertEqual(
+            self.client.delete(
+                f"/api/products/{product_id}", headers=self.csrf_headers()
+            ).status_code,
+            404,
+        )
 
     def test_rejects_negative_and_non_finite_financial_values(self):
         self.signup("owner@example.com")
-        negative_stock = self.client.post(
-            "/api/products",
-            json={"name": "Rice", "stock_qty": -1, "reorder_level": 0, "price": 100},
+        negative_stock = self.post_json(
+            "/api/products", {"name": "Rice", "stock_qty": -1, "reorder_level": 0, "price": 100}
         )
         self.assertEqual(negative_stock.status_code, 400)
+        malformed_product = self.post_json("/api/products", ["not", "an", "object"])
+        self.assertEqual(malformed_product.status_code, 400)
 
-        nan_transaction = self.client.post(
-            "/api/transactions",
-            json={"name": "Invalid amount", "amount": "NaN", "direction": "in"},
+        nan_transaction = self.post_json(
+            "/api/transactions", {"name": "Invalid amount", "amount": "NaN", "direction": "in"}
         )
         self.assertEqual(nan_transaction.status_code, 400)
 
-        negative_due_days = self.client.post(
-            "/api/bills",
-            json={"name": "Rent", "amount": 1000, "due_in_days": -1},
+        negative_due_days = self.post_json(
+            "/api/bills", {"name": "Rent", "amount": 1000, "due_in_days": -1}
         )
         self.assertEqual(negative_due_days.status_code, 400)
+        excess_precision = self.post_json(
+            "/api/transactions", {"name": "Invalid precision", "amount": "1.001", "direction": "in"}
+        )
+        self.assertEqual(excess_precision.status_code, 400)
 
     def test_suppliers_sales_and_purchases_are_tenant_scoped(self):
         self.signup("owner@example.com")
-        supplier = self.client.post("/api/suppliers", json={"name": "Nepal Supplies", "phone": "9841000000"})
+        supplier = self.post_json("/api/suppliers", {"name": "Nepal Supplies", "phone": "9841000000"})
         self.assertEqual(supplier.status_code, 201)
 
-        sale = self.client.post("/api/sales", json={"customer_name": "Walk-in", "amount": "1250.50", "status": "paid"})
+        product = self.post_json(
+            "/api/products",
+            {"name": "Rice", "stock_qty": 10, "reorder_level": 1, "price": "1250.50"},
+        ).get_json()["product"]
+        sale = self.post_json(
+            "/api/sales",
+            {
+                "customer_name": "Walk-in",
+                "items": [{"product_id": product["id"], "quantity": 1}],
+                "status": "paid",
+            },
+        )
         self.assertEqual(sale.status_code, 201)
         self.assertEqual(sale.get_json()["sale"]["total_paisa"], 125050)
 
-        purchase = self.client.post("/api/purchases", json={"supplier_name": "Nepal Supplies", "amount": "500.25", "status": "paid"})
+        purchase = self.post_json(
+            "/api/purchases",
+            {
+                "supplier_name": "Nepal Supplies",
+                "items": [{"product_id": product["id"], "quantity": 1, "unit_cost": "500.25"}],
+                "status": "paid",
+            },
+        )
         self.assertEqual(purchase.status_code, 201)
         self.assertEqual(purchase.get_json()["purchase"]["total_paisa"], 50025)
 
@@ -118,11 +215,105 @@ class ApplicationTests(unittest.TestCase):
         self.assertEqual(pdf.status_code, 200)
         self.assertEqual(pdf.headers["Content-Type"], "application/pdf")
 
-        self.client.get("/logout")
+        self.client.post("/logout", headers=self.csrf_headers())
         self.signup("other@example.com")
         self.assertEqual(self.client.get("/api/suppliers").get_json()["suppliers"], [])
         self.assertEqual(self.client.get("/api/sales").get_json()["sales"], [])
         self.assertEqual(self.client.get("/api/purchases").get_json()["purchases"], [])
+
+    def test_credit_sale_and_unpaid_purchase_settle_against_cash_and_balances(self):
+        self.signup("settlements@example.com")
+        self.post_json("/api/suppliers", {"name": "Wholesaler"})
+        product = self.post_json(
+            "/api/products",
+            {"name": "Item", "stock_qty": 1, "reorder_level": 0, "price": "40.25"},
+        ).get_json()["product"]
+        sale = self.post_json(
+            "/api/sales",
+            {
+                "customer_name": "Asha",
+                "items": [{"product_id": product["id"], "quantity": 1}],
+                "status": "unpaid",
+            },
+        )
+        self.assertEqual(sale.status_code, 201)
+        unpaid = self.client.get("/api/dashboard").get_json()
+        self.assertEqual(unpaid["udhaar"]["total_receivables"], 40.25)
+        self.assertEqual(unpaid["stats"]["available_cash"], 0)
+
+        self.post_json(
+            "/api/purchases",
+            {
+                "supplier_name": "Wholesaler",
+                "items": [{"product_id": product["id"], "quantity": 1, "unit_cost": "15.50"}],
+                "status": "unpaid",
+            },
+        )
+        suppliers = self.client.get("/api/suppliers").get_json()["suppliers"]
+        self.assertEqual(suppliers[0]["balance_paisa"], 1550)
+        purchase_id = self.client.get("/api/purchases").get_json()["purchases"][0]["id"]
+        payment = self.post_json(f"/api/purchases/{purchase_id}/pay", {})
+        self.assertEqual(payment.status_code, 200)
+        self.assertEqual(payment.get_json()["available_cash"], -15.5)
+        self.assertEqual(
+            self.client.get("/api/suppliers").get_json()["suppliers"][0]["balance_paisa"],
+            0,
+        )
+
+        collected = self.post_json("/api/udhaar/pay", {"name": "Asha"})
+        self.assertEqual(collected.status_code, 200)
+        settled = self.client.get("/api/sales").get_json()["sales"][0]
+        self.assertEqual(settled["status"], "paid")
+
+    def test_order_lines_update_inventory_and_reject_overselling(self):
+        self.signup("inventory@example.com")
+        self.post_json("/api/suppliers", {"name": "Local Supplier"})
+        product = self.post_json(
+            "/api/products",
+            {"name": "Rice", "stock_qty": 5, "reorder_level": 1, "price": "100.50"},
+        ).get_json()["product"]
+
+        oversell = self.post_json(
+            "/api/sales",
+            {
+                "customer_name": "Customer",
+                "items": [
+                    {"product_id": product["id"], "quantity": 3},
+                    {"product_id": product["id"], "quantity": 3},
+                ],
+            },
+        )
+        self.assertEqual(oversell.status_code, 400)
+        self.assertEqual(self.client.get("/api/dashboard").get_json()["products"][0]["stock_qty"], 5)
+
+        sale = self.post_json(
+            "/api/sales",
+            {
+                "customer_name": "Customer",
+                "items": [{"product_id": product["id"], "quantity": 2}],
+            },
+        )
+        self.assertEqual(sale.status_code, 201)
+        self.assertEqual(sale.get_json()["sale"]["total_paisa"], 20100)
+        self.assertEqual(self.client.get("/api/dashboard").get_json()["products"][0]["stock_qty"], 3)
+        dashboard = self.client.get("/api/dashboard").get_json()
+        self.assertEqual(dashboard["stats"]["today_cash_in"], 201)
+        self.assertNotIn("eligibility", dashboard)
+        self.assertNotIn("health_breakdown", dashboard)
+
+        purchase = self.post_json(
+            "/api/purchases",
+            {
+                "supplier_name": "Local Supplier",
+                "items": [{"product_id": product["id"], "quantity": 4, "unit_cost": "95.25"}],
+            },
+        )
+        self.assertEqual(purchase.status_code, 201)
+        self.assertEqual(self.client.get("/api/dashboard").get_json()["products"][0]["stock_qty"], 7)
+        delete_referenced = self.client.delete(
+            f"/api/products/{product['id']}", headers=self.csrf_headers()
+        )
+        self.assertEqual(delete_referenced.status_code, 409)
 
 
 if __name__ == "__main__":

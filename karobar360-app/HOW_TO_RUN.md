@@ -64,12 +64,13 @@ Agar Groq key na bhi dalein, poora app (Dashboard, Inventory, Finance, Profile) 
 ## Step 5 — App chalayen
 
 ```
+flask --app app db upgrade
 python app.py
 ```
 
 Browser mein kholein: **http://localhost:3000**
 
-Pehli dafa khud `/signup` page pe le jayega — naam, email (fake bhi chal jayega, jaise `test@test.com`), aur password (6+ characters) se account bana lein. Har naya account **apni khaali shop** kay saath shuru hota hai.
+Pehli dafa khud `/signup` page pe le jayega — naam, email, aur password (12+ characters) se account bana lein. Har naya account **apni khaali shop** kay saath shuru hota hai.
 
 ## Agli dafa chalane kay liye (setup dobara nahi karna)
 
