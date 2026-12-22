@@ -1,3 +1,4 @@
+import math
 import os
 from datetime import datetime, timedelta
 import requests
@@ -11,15 +12,30 @@ from auth import auth_bp
 load_dotenv()
 
 app = Flask(__name__)
-app.config["SECRET_KEY"] = os.environ.get("SECRET_KEY", "dev-secret-change-me")
-app.config["SQLALCHEMY_DATABASE_URI"] = "sqlite:///" + os.path.join(os.path.dirname(__file__), "karobar360.db")
+secret_key = os.environ.get("SECRET_KEY")
+if (
+    not secret_key
+    or len(secret_key) < 32
+    or secret_key == "replace-with-a-random-secret-of-at-least-32-characters"
+):
+    raise RuntimeError("Set SECRET_KEY to a random value of at least 32 characters.")
+
+app.config["SECRET_KEY"] = secret_key
+app.config["SQLALCHEMY_DATABASE_URI"] = os.environ.get(
+    "DATABASE_URL",
+    "sqlite:///" + os.path.join(os.path.dirname(__file__), "karobar360.db"),
+)
 app.config["SQLALCHEMY_TRACK_MODIFICATIONS"] = False
+app.config["SESSION_COOKIE_HTTPONLY"] = True
+app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
+app.config["SESSION_COOKIE_SECURE"] = os.environ.get("COOKIE_SECURE", "false").lower() == "true"
 
 db.init_app(app)
 app.register_blueprint(auth_bp)
 
 login_manager = LoginManager()
 login_manager.login_view = "auth.login"
+login_manager.session_protection = "strong"
 login_manager.init_app(app)
 
 
@@ -44,6 +60,8 @@ with app.app_context():
 API_KEY = os.environ.get("GROQ_API_KEY")
 MODEL = os.environ.get("GROQ_MODEL", "llama-3.3-70b-versatile")
 PORT = int(os.environ.get("PORT", 3000))
+DEBUG = os.environ.get("FLASK_DEBUG", "false").lower() == "true"
+HOST = os.environ.get("HOST", "127.0.0.1")
 
 if not API_KEY:
     print("WARNING: GROQ_API_KEY is not set. Ask AI / Urdu assistant will not work until you add it to .env.")
@@ -310,8 +328,8 @@ def add_product():
     except (TypeError, ValueError):
         return jsonify({"error": "stock_qty, reorder_level and price must be numbers."}), 400
 
-    if not name:
-        return jsonify({"error": "Product name is required."}), 400
+    if not name or stock_qty < 0 or reorder_level < 0 or not math.isfinite(price) or price < 0:
+        return jsonify({"error": "Product name is required; quantities and price must be non-negative."}), 400
 
     product = Product(
         shop_id=current_user.shop.id, name=name, category=category,
@@ -364,8 +382,8 @@ def add_udhaar():
     except (TypeError, ValueError):
         return jsonify({"error": "amount and days_overdue must be numbers."}), 400
 
-    if not name or amount <= 0:
-        return jsonify({"error": "Customer name and a positive amount are required."}), 400
+    if not name or not math.isfinite(amount) or amount <= 0 or days_overdue < 0:
+        return jsonify({"error": "Customer name, a positive amount, and non-negative days overdue are required."}), 400
 
     customer = UdhaarCustomer(shop_id=current_user.shop.id, name=name, amount=amount, days_overdue=days_overdue)
     db.session.add(customer)
@@ -385,8 +403,8 @@ def add_bill():
     except (TypeError, ValueError):
         return jsonify({"error": "amount and due_in_days must be numbers."}), 400
 
-    if not name or amount <= 0:
-        return jsonify({"error": "Bill name and a positive amount are required."}), 400
+    if not name or not math.isfinite(amount) or amount <= 0 or due_in_days < 0:
+        return jsonify({"error": "Bill name, a positive amount, and non-negative due days are required."}), 400
 
     bill = Bill(shop_id=current_user.shop.id, name=name, type=bill_type, due_in_days=due_in_days, amount=amount)
     db.session.add(bill)
@@ -433,7 +451,7 @@ def add_transaction():
     except (TypeError, ValueError):
         return jsonify({"error": "amount must be a number."}), 400
 
-    if not name or direction not in ("in", "out") or amount <= 0:
+    if not name or direction not in ("in", "out") or not math.isfinite(amount) or amount <= 0:
         return jsonify({"error": "name, a positive amount, and direction ('in' or 'out') are required."}), 400
 
     shop = current_user.shop
@@ -505,4 +523,4 @@ def ask():
 
 
 if __name__ == "__main__":
-    app.run(host="0.0.0.0", port=PORT, debug=True)
+    app.run(host=HOST, port=PORT, debug=DEBUG)

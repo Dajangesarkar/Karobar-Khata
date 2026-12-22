@@ -46,11 +46,13 @@ pip install -r requirements.txt
 
 ## Step 4 — `.env` file set karein
 
-Folder mein pehle se `.env` file maujood hai. Usay kholein (Notepad ya kisi bhi editor se) aur `SECRET_KEY` mein koi bhi random text likh dein:
+`.env.example` ko `.env` naam se copy karein. Usay kholein (Notepad ya kisi bhi editor se) aur `SECRET_KEY` ko ek private random value (kam az kam 32 characters) se replace karein:
 
 ```
-SECRET_KEY=koi_bhi_lamba_random_text_yahan
+SECRET_KEY=replace-with-a-random-secret-of-at-least-32-characters
 ```
+
+Asal key banane ke liye terminal mein `python -c "import secrets; print(secrets.token_hex(32))"` chalayein. `.env` ko GitHub par kabhi upload na karein.
 
 **Agar AI chat features bhi chahiye** (Ask AI / اردو اسسٹنٹ):
 1. https://console.groq.com pe jaa kar free sign up karein (card ki zaroorat nahi)
