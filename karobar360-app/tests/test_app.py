@@ -101,6 +101,29 @@ class ApplicationTests(unittest.TestCase):
         )
         self.assertEqual(negative_due_days.status_code, 400)
 
+    def test_suppliers_sales_and_purchases_are_tenant_scoped(self):
+        self.signup("owner@example.com")
+        supplier = self.client.post("/api/suppliers", json={"name": "Nepal Supplies", "phone": "9841000000"})
+        self.assertEqual(supplier.status_code, 201)
+
+        sale = self.client.post("/api/sales", json={"customer_name": "Walk-in", "amount": "1250.50", "status": "paid"})
+        self.assertEqual(sale.status_code, 201)
+        self.assertEqual(sale.get_json()["sale"]["total_paisa"], 125050)
+
+        purchase = self.client.post("/api/purchases", json={"supplier_name": "Nepal Supplies", "amount": "500.25", "status": "paid"})
+        self.assertEqual(purchase.status_code, 201)
+        self.assertEqual(purchase.get_json()["purchase"]["total_paisa"], 50025)
+
+        pdf = self.client.get(f"/api/sales/{sale.get_json()['sale']['id']}/invoice.pdf")
+        self.assertEqual(pdf.status_code, 200)
+        self.assertEqual(pdf.headers["Content-Type"], "application/pdf")
+
+        self.client.get("/logout")
+        self.signup("other@example.com")
+        self.assertEqual(self.client.get("/api/suppliers").get_json()["suppliers"], [])
+        self.assertEqual(self.client.get("/api/sales").get_json()["sales"], [])
+        self.assertEqual(self.client.get("/api/purchases").get_json()["purchases"], [])
+
 
 if __name__ == "__main__":
     unittest.main()

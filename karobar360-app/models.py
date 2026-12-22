@@ -14,6 +14,7 @@ class User(UserMixin, db.Model):
     name = db.Column(db.String(120), nullable=False)
     email = db.Column(db.String(120), unique=True, nullable=False)
     password_hash = db.Column(db.String(255), nullable=False)
+    role = db.Column(db.String(20), nullable=False, default="owner")
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
 
     shop = db.relationship("Shop", backref="user", uselist=False, cascade="all, delete-orphan")
@@ -70,6 +71,9 @@ class Shop(db.Model):
         "Transaction", backref="shop", cascade="all, delete-orphan",
         order_by="Transaction.id.desc()"
     )
+    suppliers = db.relationship("Supplier", backref="shop", cascade="all, delete-orphan")
+    sales = db.relationship("Sale", backref="shop", cascade="all, delete-orphan")
+    purchases = db.relationship("Purchase", backref="shop", cascade="all, delete-orphan")
 
 
 class Product(db.Model):
@@ -126,3 +130,35 @@ class Transaction(db.Model):
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
     amount = db.Column(db.Float, default=0)
     direction = db.Column(db.String(10), default="in")
+
+
+class Supplier(db.Model):
+    __tablename__ = "suppliers"
+
+    id = db.Column(db.Integer, primary_key=True)
+    shop_id = db.Column(db.Integer, db.ForeignKey("shops.id"), nullable=False)
+    name = db.Column(db.String(120), nullable=False)
+    phone = db.Column(db.String(30), default="")
+    balance_paisa = db.Column(db.Integer, nullable=False, default=0)
+
+
+class Sale(db.Model):
+    __tablename__ = "sales"
+
+    id = db.Column(db.Integer, primary_key=True)
+    shop_id = db.Column(db.Integer, db.ForeignKey("shops.id"), nullable=False)
+    customer_name = db.Column(db.String(120), nullable=False)
+    total_paisa = db.Column(db.Integer, nullable=False)
+    status = db.Column(db.String(20), nullable=False, default="paid")
+    created_at = db.Column(db.DateTime, default=datetime.utcnow)
+
+
+class Purchase(db.Model):
+    __tablename__ = "purchases"
+
+    id = db.Column(db.Integer, primary_key=True)
+    shop_id = db.Column(db.Integer, db.ForeignKey("shops.id"), nullable=False)
+    supplier_name = db.Column(db.String(120), nullable=False)
+    total_paisa = db.Column(db.Integer, nullable=False)
+    status = db.Column(db.String(20), nullable=False, default="paid")
+    created_at = db.Column(db.DateTime, default=datetime.utcnow)

@@ -1,12 +1,24 @@
 import math
 import os
+from decimal import Decimal, InvalidOperation
 from datetime import datetime, timedelta
 import requests
 from flask import Flask, request, jsonify, render_template, redirect, url_for
 from flask_login import LoginManager, login_required, current_user
 from dotenv import load_dotenv
 
-from models import db, User, Shop, Product, UdhaarCustomer, Bill, Transaction
+from models import (
+    db,
+    User,
+    Shop,
+    Product,
+    UdhaarCustomer,
+    Bill,
+    Transaction,
+    Supplier,
+    Sale,
+    Purchase,
+)
 from auth import auth_bp
 
 load_dotenv()
@@ -472,6 +484,195 @@ def add_transaction():
         
         "available_cash": shop.available_cash,
     })
+
+
+def parse_npr_paisa(value):
+    try:
+        amount = Decimal(str(value))
+    except (InvalidOperation, TypeError, ValueError):
+        raise ValueError("Amount must be a valid NPR value.")
+    if not amount.is_finite() or amount <= 0:
+        raise ValueError("Amount must be a positive NPR value.")
+    paisa = int(amount * 100)
+    if Decimal(paisa) != amount * 100:
+        raise ValueError("NPR values may contain at most two decimal places.")
+    return paisa
+
+
+def require_owner_or_admin():
+    if getattr(current_user, "role", "owner") not in ("owner", "admin"):
+        return jsonify({"error": "Insufficient permissions."}), 403
+    return None
+
+
+@app.route("/api/suppliers", methods=["GET", "POST"])
+@login_required
+def suppliers():
+    shop = current_user.shop
+    if request.method == "GET":
+        return jsonify({
+            "suppliers": [
+                {"id": s.id, "name": s.name, "phone": s.phone, "balance_paisa": s.balance_paisa}
+                for s in shop.suppliers
+            ]
+        })
+
+    forbidden = require_owner_or_admin()
+    if forbidden:
+        return forbidden
+
+    data = request.get_json(silent=True) or {}
+    name = (data.get("name") or "").strip()
+    phone = (data.get("phone") or "").strip()
+    if not name:
+        return jsonify({"error": "Supplier name is required."}), 400
+    supplier = Supplier(shop_id=shop.id, name=name, phone=phone)
+    db.session.add(supplier)
+    db.session.commit()
+    return jsonify({"supplier": {"id": supplier.id, "name": supplier.name, "phone": supplier.phone, "balance_paisa": 0}}), 201
+
+
+@app.route("/api/sales", methods=["GET", "POST"])
+@login_required
+def sales():
+    shop = current_user.shop
+    if request.method == "GET":
+        return jsonify({
+            "sales": [
+                {
+                    "id": s.id,
+                    "customer_name": s.customer_name,
+                    "total_paisa": s.total_paisa,
+                    "status": s.status,
+                    "created_at": s.created_at.isoformat() if s.created_at else None,
+                }
+                for s in shop.sales
+            ]
+        })
+
+    forbidden = require_owner_or_admin()
+    if forbidden:
+        return forbidden
+
+    data = request.get_json(silent=True) or {}
+    customer_name = (data.get("customer_name") or "").strip()
+    try:
+        total_paisa = parse_npr_paisa(data.get("amount"))
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+    if not customer_name:
+        return jsonify({"error": "Customer name is required."}), 400
+    status = "unpaid" if data.get("status") == "unpaid" else "paid"
+    sale = Sale(shop_id=shop.id, customer_name=customer_name, total_paisa=total_paisa, status=status)
+    db.session.add(sale)
+    if status == "paid":
+        shop.available_cash += total_paisa / 100
+        db.session.add(Transaction(
+            shop_id=shop.id,
+            name=f"Sale — {customer_name}",
+            amount=total_paisa / 100,
+            direction="in",
+        ))
+    db.session.commit()
+    return jsonify({
+        "sale": {
+            "id": sale.id,
+            "customer_name": sale.customer_name,
+            "total_paisa": sale.total_paisa,
+            "status": sale.status,
+        }
+    }), 201
+
+
+@app.route("/api/purchases", methods=["GET", "POST"])
+@login_required
+def purchases():
+    shop = current_user.shop
+    if request.method == "GET":
+        return jsonify({
+            "purchases": [
+                {
+                    "id": p.id,
+                    "supplier_name": p.supplier_name,
+                    "total_paisa": p.total_paisa,
+                    "status": p.status,
+                    "created_at": p.created_at.isoformat() if p.created_at else None,
+                }
+                for p in shop.purchases
+            ]
+        })
+
+    forbidden = require_owner_or_admin()
+    if forbidden:
+        return forbidden
+
+    data = request.get_json(silent=True) or {}
+    supplier_name = (data.get("supplier_name") or "").strip()
+    try:
+        total_paisa = parse_npr_paisa(data.get("amount"))
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+    if not supplier_name:
+        return jsonify({"error": "Supplier name is required."}), 400
+    status = "unpaid" if data.get("status") == "unpaid" else "paid"
+    purchase = Purchase(shop_id=shop.id, supplier_name=supplier_name, total_paisa=total_paisa, status=status)
+    db.session.add(purchase)
+    if status == "paid":
+        shop.available_cash -= total_paisa / 100
+        db.session.add(Transaction(
+            shop_id=shop.id,
+            name=f"Purchase — {supplier_name}",
+            amount=total_paisa / 100,
+            direction="out",
+        ))
+    db.session.commit()
+    return jsonify({
+        "purchase": {
+            "id": purchase.id,
+            "supplier_name": purchase.supplier_name,
+            "total_paisa": purchase.total_paisa,
+            "status": purchase.status,
+        }
+    }), 201
+
+
+@app.route("/api/sales/<int:sale_id>/invoice.pdf")
+@login_required
+def sale_invoice_pdf(sale_id):
+    sale = Sale.query.filter_by(id=sale_id, shop_id=current_user.shop.id).first()
+    if not sale:
+        return jsonify({"error": "Sale not found."}), 404
+
+    try:
+        from io import BytesIO
+        from reportlab.lib.pagesizes import A4
+        from reportlab.pdfgen import canvas
+
+        output = BytesIO()
+        pdf = canvas.Canvas(output, pagesize=A4)
+        width, height = A4
+        pdf.setTitle(f"Invoice {sale.id}")
+        pdf.setFont("Helvetica-Bold", 18)
+        pdf.drawString(50, height - 60, current_user.shop.business_name)
+        pdf.setFont("Helvetica", 11)
+        pdf.drawString(50, height - 90, f"Invoice: INV-{sale.id:06d}")
+        pdf.drawString(50, height - 110, f"Customer: {sale.customer_name}")
+        pdf.drawString(50, height - 130, f"Date: {sale.created_at.strftime('%Y-%m-%d')}")
+        pdf.line(50, height - 150, width - 50, height - 150)
+        pdf.setFont("Helvetica-Bold", 12)
+        pdf.drawString(50, height - 180, "Total")
+        pdf.drawRightString(width - 50, height - 180, f"NPR {sale.total_paisa / 100:,.2f}")
+        pdf.setFont("Helvetica", 10)
+        pdf.drawString(50, height - 210, f"Status: {sale.status.upper()}")
+        pdf.drawString(50, 50, "Thank you for your business.")
+        pdf.save()
+        output.seek(0)
+        return output.getvalue(), 200, {
+            "Content-Type": "application/pdf",
+            "Content-Disposition": f'inline; filename="invoice-{sale.id}.pdf"',
+        }
+    except ImportError:
+        return jsonify({"error": "PDF support is not installed."}), 503
 
 
 @app.route("/api/ask", methods=["POST"])
