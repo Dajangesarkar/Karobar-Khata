@@ -1,9 +1,9 @@
 // ---------- helpers ----------
 function fmtRs(n){
   if(n >= 100000){
-    return 'Rs ' + (n/100000).toFixed(n % 100000 === 0 ? 0 : 1) + 'L';
+    return 'NPR ' + (n/100000).toFixed(n % 100000 === 0 ? 0 : 1) + 'L';
   }
-  return 'Rs ' + n.toLocaleString('en-IN');
+  return 'NPR ' + n.toLocaleString('en-IN');
 }
 function initials(name){
   return name.split(' ').map(w=>w[0]).slice(0,2).join('').toUpperCase();
@@ -884,3 +884,21 @@ micBtn.addEventListener('click', () => {
 
 // ---------- init ----------
 loadDashboard();
+
+const languageToggle = document.getElementById('languageToggle');
+const languageKey = 'karobar-language';
+let currentLanguage = localStorage.getItem(languageKey) || 'en';
+
+function applyLanguage(language){
+  currentLanguage = language;
+  localStorage.setItem(languageKey, language);
+  document.documentElement.lang = language === 'ne' ? 'ne' : 'en';
+  const greet = document.querySelector('.greet-label');
+  if(greet) greet.textContent = language === 'ne' ? 'नमस्ते 👋' : 'Welcome back 👋';
+  if(languageToggle) languageToggle.textContent = language === 'ne' ? 'EN' : 'ने';
+}
+
+if(languageToggle){
+  languageToggle.addEventListener('click', () => applyLanguage(currentLanguage === 'en' ? 'ne' : 'en'));
+}
+applyLanguage(currentLanguage);

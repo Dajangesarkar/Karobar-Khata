@@ -25,14 +25,14 @@ Ab ye system **multi-user** hai — koi bhi sign up kar kay apna alag account au
    pip install -r requirements.txt
    ```
 
-4. `.env` file mein apni values dalein:
+4. `.env.example` ko `.env` mein copy karein, phir `.env` mein apni values dalein:
    ```
-   GROQ_API_KEY=gsk_...yahan apni asli Groq key...
-   GROQ_MODEL=openai/gpt-oss-20b
-   SECRET_KEY=koi_bhi_lamba_random_string_yahan_likh_dein
+   GROQ_API_KEY=
+   GROQ_MODEL=llama-3.3-70b-versatile
+   SECRET_KEY=replace-with-a-random-secret-of-at-least-32-characters
    PORT=3000
    ```
-   `SECRET_KEY` login sessions ko secure rakhne kay liye zaroori hai — koi bhi lamba random text chalega (jaise `k9x2m8p1q7r4t6v3`), bas isay kisi kay saath share na karein.
+   `SECRET_KEY` must be a private random value of at least 32 characters. Generate one with `python -c "import secrets; print(secrets.token_hex(32))"`. The app refuses to start without it. Never commit `.env`.
 
 5. Server chalayen:
    ```
@@ -73,3 +73,9 @@ Sab kuch `karobar360.db` file mein hai (isi folder mein khud ban jati hai jab pe
 - **"Not logged in" error AI chat mein** → pehle sign up/login karein, phir Ask AI try karein
 - **Sab data reset karna ho** → `karobar360.db` delete kar dein, server restart karein
 - **Dono users ka data mix ho raha lag raha hai** → browser ka ek hi window/tab use kar rahi hain to logout kar kay dusra account try karein, ya do alag browsers (Chrome + Firefox) use karein taake cookies mix na hon
+
+## Development status
+
+This repository is an early prototype, not yet a production-ready SaaS. The staged delivery plan and the features that still need implementation are in [DEVELOPMENT_PLAN.md](DEVELOPMENT_PLAN.md). Run the automated checks with `python -m unittest discover -s tests`.
+
+For HTTPS deployments set `COOKIE_SECURE=true`, configure a production WSGI server, and do not enable `FLASK_DEBUG`. SQLite is suitable for local development, not a horizontally scaled multi-tenant deployment.
