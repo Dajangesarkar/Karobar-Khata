@@ -1,4 +1,6 @@
-from flask import Blueprint, render_template, request, redirect, url_for
+import secrets
+
+from flask import Blueprint, render_template, request, redirect, url_for, session
 from flask_login import login_user, logout_user, login_required, current_user
 
 from models import db, User, Shop
@@ -18,8 +20,8 @@ def signup():
 
         if not name or not email or not password:
             return render_template("signup.html", error="Naam, email aur password sab bharen.", name=name, email=email)
-        if len(password) < 6:
-            return render_template("signup.html", error="Password kam az kam 6 characters ka hona chahiye.", name=name, email=email)
+        if len(password) < 12:
+            return render_template("signup.html", error="Password kam az kam 12 characters ka hona chahiye.", name=name, email=email)
         if User.query.filter_by(email=email).first():
             return render_template("signup.html", error="Is email se pehle hi ek account maujood hai.", name=name, email=email)
 
@@ -33,6 +35,7 @@ def signup():
         db.session.commit()
 
         login_user(user)
+        session["_csrf_token"] = secrets.token_urlsafe(32)
         return redirect(url_for("index"))
 
     return render_template("signup.html")
@@ -52,13 +55,14 @@ def login():
             return render_template("login.html", error="Email ya password ghalat hai.", email=email)
 
         login_user(user)
+        session["_csrf_token"] = secrets.token_urlsafe(32)
         return redirect(url_for("index"))
 
     return render_template("login.html")
 
-
-@auth_bp.route("/logout")
+@auth_bp.route("/logout", methods=["POST"])
 @login_required
 def logout():
     logout_user()
+    session.clear()
     return redirect(url_for("auth.login"))

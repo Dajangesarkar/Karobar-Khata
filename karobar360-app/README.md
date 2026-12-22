@@ -31,22 +31,28 @@ Ab ye system **multi-user** hai — koi bhi sign up kar kay apna alag account au
    GROQ_MODEL=llama-3.3-70b-versatile
    SECRET_KEY=replace-with-a-random-secret-of-at-least-32-characters
    PORT=3000
+   DATABASE_URL=postgresql+psycopg://user:password@host:5432/karobar
    ```
    `SECRET_KEY` must be a private random value of at least 32 characters. Generate one with `python -c "import secrets; print(secrets.token_hex(32))"`. The app refuses to start without it. Never commit `.env`.
 
-5. Server chalayen:
+5. Database schema migrate karein (first run and after every update):
+   ```
+   flask --app app db upgrade
+   ```
+
+6. Server chalayen:
    ```
    python app.py
    ```
 
-6. Browser mein kholein: **http://localhost:3000** — pehli dafa `/signup` pe redirect hoga
+7. Browser mein kholein: **http://localhost:3000** — pehli dafa `/signup` pe redirect hoga
 
 ## Kaise use karein
 
-1. **Sign up** karein — naam, email, password (kam az kam 6 characters)
+1. **Sign up** karein — naam, email, password (kam az kam 12 characters)
 2. Aapki apni **khaali shop** ban jayegi — Dashboard pe "0" values dikhengi, ye normal hai
 3. **Inventory** mein products add karein, **Finance** mein udhaar/transactions add karein, **Profile** mein business ka naam set karein
-4. Jitna data add karengi, utna hi Dashboard aur AI Advisor kay jawab meaningful hote jayenge
+4. Use Finance to register customers and suppliers, record itemized sales and purchases, and download sale invoices. Sales/purchases update stock and cash or receivable/payable balances.
 5. Multiple log karke test karein — har account ka data bilkul alag rahega (maine khud test kiya hai — do accounts banaye, dono ka data poori tarah separate raha)
 
 ## Database ka data kahan hai
@@ -56,7 +62,8 @@ Sab kuch `karobar360.db` file mein hai (isi folder mein khud ban jati hai jab pe
 ## Files
 
 - `app.py` — Flask backend: sari routes login-protected hain, har route sirf current logged-in user ki shop ka data deta/leta hai
-- `models.py` — Database tables: User, Shop, Product, UdhaarCustomer, Bill, Transaction
+- `models.py` — Tenant-scoped users, shops, customers, suppliers, products, sales, purchases, and inventory movements
+- `migrations/` — Alembic schema migrations (`flask --app app db upgrade`)
 - `auth.py` — Signup, login, logout routes
 - `templates/login.html`, `templates/signup.html` — Auth pages
 - `templates/index.html` — Main app (login required)
@@ -76,6 +83,6 @@ Sab kuch `karobar360.db` file mein hai (isi folder mein khud ban jati hai jab pe
 
 ## Development status
 
-This repository is an early prototype, not yet a production-ready SaaS. The staged delivery plan and the features that still need implementation are in [DEVELOPMENT_PLAN.md](DEVELOPMENT_PLAN.md). Run the automated checks with `python -m unittest discover -s tests`.
+This is an early, self-hosted SaaS starter, not a certified accounting system or a hosted production service. Forecasts, regional credit scores, and loan eligibility are not presented as computed facts. Read [DEVELOPMENT_PLAN.md](DEVELOPMENT_PLAN.md) for limitations and the next steps. Run checks with `python -m unittest discover -s tests`; GitHub Actions runs this suite on pull requests.
 
-For HTTPS deployments set `COOKIE_SECURE=true`, configure a production WSGI server, and do not enable `FLASK_DEBUG`. SQLite is suitable for local development, not a horizontally scaled multi-tenant deployment.
+Copy `.env.example` to `.env` and set `SECRET_KEY` to a generated random value (`python -c "import secrets; print(secrets.token_hex(32))"`). For HTTPS set `COOKIE_SECURE=true`. Use a production WSGI server, PostgreSQL, backups and monitoring for a real deployment; the built-in development server and SQLite are for local development only. Back up data before applying migrations.
