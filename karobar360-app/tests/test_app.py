@@ -4,6 +4,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from decimal import Decimal
 
 
 TEST_DIR = tempfile.TemporaryDirectory()
@@ -115,6 +116,84 @@ class ApplicationTests(unittest.TestCase):
                 {row[1] for row in connection.execute("PRAGMA table_info(udhaar_customers)")},
             )
 
+    def test_migration_converts_legacy_money_columns_and_rounds_to_paisa(self):
+        database_path = os.path.join(TEST_DIR.name, "legacy-money.db")
+        with sqlite3.connect(database_path) as connection:
+            connection.executescript(
+                """
+                CREATE TABLE users (
+                    id INTEGER PRIMARY KEY, name VARCHAR(120) NOT NULL,
+                    email VARCHAR(120) NOT NULL UNIQUE, password_hash VARCHAR(255) NOT NULL,
+                    created_at DATETIME
+                );
+                CREATE TABLE shops (
+                    id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL UNIQUE,
+                    todays_sales FLOAT, monthly_revenue FLOAT, available_cash FLOAT,
+                    net_profit_mtd FLOAT
+                );
+                CREATE TABLE products (
+                    id INTEGER PRIMARY KEY, shop_id INTEGER NOT NULL,
+                    name VARCHAR(120) NOT NULL, price FLOAT
+                );
+                CREATE TABLE udhaar_customers (
+                    id INTEGER PRIMARY KEY, shop_id INTEGER NOT NULL,
+                    name VARCHAR(120) NOT NULL, days_overdue INTEGER, amount FLOAT
+                );
+                CREATE TABLE bills (
+                    id INTEGER PRIMARY KEY, shop_id INTEGER NOT NULL,
+                    name VARCHAR(120) NOT NULL, type VARCHAR(80), due_in_days INTEGER, amount FLOAT
+                );
+                CREATE TABLE transactions (
+                    id INTEGER PRIMARY KEY, shop_id INTEGER NOT NULL,
+                    name VARCHAR(160) NOT NULL, time VARCHAR(80), created_at DATETIME,
+                    amount FLOAT, direction VARCHAR(10)
+                );
+                INSERT INTO users (id, name, email, password_hash)
+                    VALUES (1, 'Legacy Owner', 'legacy-money@example.com', 'hash');
+                INSERT INTO shops (id, user_id, todays_sales, monthly_revenue, available_cash, net_profit_mtd)
+                    VALUES (1, 1, 10.109, 50.125, 0.1, -2.345);
+                INSERT INTO products (id, shop_id, name, price) VALUES (1, 1, 'Rice', 4.999);
+                INSERT INTO udhaar_customers (id, shop_id, name, days_overdue, amount)
+                    VALUES (1, 1, 'Customer', 0, 12.345);
+                INSERT INTO bills (id, shop_id, name, amount) VALUES (1, 1, 'Rent', 100.004);
+                INSERT INTO transactions (id, shop_id, name, amount, direction)
+                    VALUES (1, 1, 'Opening balance', 0.3, 'in');
+                """
+            )
+        env = os.environ.copy()
+        env["DATABASE_URL"] = "sqlite:///" + database_path
+        env["SECRET_KEY"] = "migration-test-secret-key-is-long-enough"
+        result = subprocess.run(
+            [sys.executable, "-m", "flask", "--app", "app", "db", "upgrade"],
+            cwd=os.path.dirname(os.path.dirname(__file__)),
+            env=env,
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        expected = {
+            "shops": ("available_cash", "0.10"),
+            "products": ("price", "5.00"),
+            "udhaar_customers": ("amount", "12.35"),
+            "bills": ("amount", "100.00"),
+            "transactions": ("amount", "0.30"),
+        }
+        with sqlite3.connect(database_path) as connection:
+            for table, (column, value) in expected.items():
+                with self.subTest(table=table):
+                    row = connection.execute(f'SELECT "{column}" FROM "{table}" WHERE id=1').fetchone()
+                    self.assertEqual(Decimal(str(row[0])), Decimal(value))
+                    declared_type = next(
+                        item[2]
+                        for item in connection.execute(f'PRAGMA table_info("{table}")')
+                        if item[1] == column
+                    )
+                    self.assertEqual(declared_type, "NUMERIC(20, 2)")
+            self.assertEqual(
+                connection.execute("SELECT todays_sales, monthly_revenue, net_profit_mtd FROM shops").fetchone(),
+                (10.11, 50.13, -2.35),
+            )
+
     def test_api_requires_authentication(self):
         self.client.get("/signup")
         response = self.client.get("/api/dashboard")
@@ -179,6 +258,26 @@ class ApplicationTests(unittest.TestCase):
             "/api/transactions", {"name": "Invalid precision", "amount": "1.001", "direction": "in"}
         )
         self.assertEqual(excess_precision.status_code, 400)
+
+    def test_cash_transactions_accumulate_exact_paisa(self):
+        self.signup("exact-money@example.com")
+        self.assertEqual(
+            self.post_json(
+                "/api/transactions", {"name": "First", "amount": "0.10", "direction": "in"}
+            ).status_code,
+            200,
+        )
+        self.assertEqual(
+            self.post_json(
+                "/api/transactions", {"name": "Second", "amount": "0.20", "direction": "in"}
+            ).status_code,
+            200,
+        )
+        dashboard = self.client.get("/api/dashboard").get_json()
+        self.assertEqual(dashboard["stats"]["available_cash"], 0.30)
+        with app.app_context():
+            user = User.query.filter_by(email="exact-money@example.com").first()
+            self.assertEqual(user.shop.available_cash, Decimal("0.30"))
 
     def test_suppliers_sales_and_purchases_are_tenant_scoped(self):
         self.signup("owner@example.com")

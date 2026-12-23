@@ -39,6 +39,7 @@ Ab ye system **multi-user** hai — koi bhi sign up kar kay apna alag account au
    ```
    flask --app app db upgrade
    ```
+   Existing databases ko upgrade karne se pehle backup lein. Latest migration legacy floating-point NPR amounts ko nearest paisa (two decimals) tak round karti hai; data repair ke liye migration intentionally reversible nahi hai. Missing legacy amounts will stop the migration for manual review.
 
 6. Server chalayen:
    ```
@@ -53,7 +54,8 @@ Ab ye system **multi-user** hai — koi bhi sign up kar kay apna alag account au
 2. Aapki apni **khaali shop** ban jayegi — Dashboard pe "0" values dikhengi, ye normal hai
 3. **Inventory** mein products add karein, **Finance** mein udhaar/transactions add karein, **Profile** mein business ka naam set karein
 4. Use Finance to register customers and suppliers, record itemized sales and purchases, and download sale invoices. Sales/purchases update stock and cash or receivable/payable balances.
-5. Multiple log karke test karein — har account ka data bilkul alag rahega (maine khud test kiya hai — do accounts banaye, dono ka data poori tarah separate raha)
+5. Monetary balances, product prices, and legacy transactions are stored with two-decimal NPR precision; itemized sale and purchase totals use integer paisa.
+6. Multiple log karke test karein — har account ka data bilkul alag rahega (maine khud test kiya hai — do accounts banaye, dono ka data poori tarah separate raha)
 
 ## Database ka data kahan hai
 
