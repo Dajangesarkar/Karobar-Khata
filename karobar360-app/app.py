@@ -1,4 +1,3 @@
-import math
 import os
 import hmac
 import secrets
@@ -128,10 +127,11 @@ def compute_udhaar_summary(customers):
     total = sum(c.amount for c in customers)
     overdue = len([c for c in customers if c.days_overdue > 0])
     return {
-        "total_receivables": total,
+        "total_receivables": json_money(total),
         "overdue_count": overdue,
         "customers": [
-            {"name": c.name, "days_overdue": c.days_overdue, "amount": c.amount} for c in customers
+            {"name": c.name, "days_overdue": c.days_overdue, "amount": json_money(c.amount)}
+            for c in customers
         ],
     }
 
@@ -159,7 +159,16 @@ def humanize_time(dt):
 def pct_change(current, previous):
     if not previous:
         return None
-    return round((current - previous) / abs(previous) * 100, 1)
+    return float(round((current - previous) / abs(previous) * 100, 1))
+
+
+def json_money(value):
+    """Keep the existing numeric JSON API while storing and calculating exact decimals."""
+    return float(value or 0)
+
+
+def money_from_paisa(paisa):
+    return (Decimal(paisa) / Decimal(100)).quantize(Decimal("0.01"))
 
 
 def request_json():
@@ -260,28 +269,29 @@ def shop_payload(shop):
             "cash_flow_status": "Based on recorded transactions" if shop.transactions else "Not enough transaction data",
         },
         "stats": {
-            "today_cash_in": live_stats["today_cash_in"],
+            "today_cash_in": json_money(live_stats["today_cash_in"]),
             "today_vs_yesterday_pct": live_stats["today_vs_yesterday_pct"],
-            "monthly_cash_in": live_stats["monthly_cash_in"],
+            "monthly_cash_in": json_money(live_stats["monthly_cash_in"]),
             "month_over_month_cash_in_pct": live_stats["month_over_month_cash_in_pct"],
-            "available_cash": shop.available_cash,
-            "net_cash_flow_mtd": live_stats["net_cash_flow_mtd"],
+            "available_cash": json_money(shop.available_cash),
+            "net_cash_flow_mtd": json_money(live_stats["net_cash_flow_mtd"]),
             "net_cash_flow_change_pct": live_stats["net_cash_flow_change_pct"],
         },
         "products": [
             {"id": p.id, "name": p.name, "category": p.category, "stock_qty": p.stock_qty,
-             "reorder_level": p.reorder_level, "price": p.price, "trending": p.trending}
+             "reorder_level": p.reorder_level, "price": json_money(p.price), "trending": p.trending}
             for p in shop.products
         ],
         "inventory": compute_inventory_summary(shop.products),
         "udhaar": compute_udhaar_summary(shop.udhaar_customers),
         "bills": [
-            {"name": b.name, "type": b.type, "due_in_days": b.due_in_days, "amount": b.amount}
+            {"name": b.name, "type": b.type, "due_in_days": b.due_in_days, "amount": json_money(b.amount)}
             for b in shop.bills
         ],
         "insights": build_insights(shop),
         "transactions": [
-            {"name": t.name, "time": humanize_time(t.created_at), "amount": t.amount, "direction": t.direction}
+            {"name": t.name, "time": humanize_time(t.created_at), "amount": json_money(t.amount),
+             "direction": t.direction}
             for t in shop.transactions[:30]
         ],
     }
@@ -357,16 +367,17 @@ def add_product():
         stock_qty = int(data.get("stock_qty", 0))
         reorder_level = int(data.get("reorder_level", 0))
         raw_price = Decimal(str(data.get("price", 0)))
-        price = float(raw_price)
     except (InvalidOperation, TypeError, ValueError, OverflowError):
         return jsonify({"error": "stock_qty, reorder_level and price must be numbers."}), 400
 
     if (
         not name or stock_qty < 0 or reorder_level < 0
-        or not math.isfinite(price) or price < 0
-        or not raw_price.is_finite() or raw_price * 100 != (raw_price * 100).to_integral_value()
+        or not raw_price.is_finite() or raw_price < 0
+        or raw_price * 100 != (raw_price * 100).to_integral_value()
+        or raw_price * 100 > 9_223_372_036_854_775_807
     ):
         return jsonify({"error": "Product name is required; quantities and price must be non-negative."}), 400
+    price = raw_price.quantize(Decimal("0.01"))
 
     product = Product(
         shop_id=current_user.shop.id, name=name, category=category,
@@ -377,7 +388,7 @@ def add_product():
     return jsonify({
         "product": {"id": product.id, "name": product.name, "category": product.category,
                     "stock_qty": product.stock_qty, "reorder_level": product.reorder_level,
-                    "price": product.price, "trending": product.trending},
+                    "price": json_money(product.price), "trending": product.trending},
         "inventory": compute_inventory_summary(current_user.shop.products),
     })
 
@@ -432,7 +443,7 @@ def add_udhaar():
     data = request_json()
     name = text_field(data, "name")
     try:
-        amount = parse_npr_paisa(data.get("amount")) / 100
+        amount = money_from_paisa(parse_npr_paisa(data.get("amount")))
         days_overdue = int(data.get("days_overdue", 0))
     except (TypeError, ValueError):
         return jsonify({"error": "amount and days_overdue must be numbers."}), 400
@@ -453,7 +464,7 @@ def add_bill():
     name = text_field(data, "name")
     bill_type = text_field(data, "type", "Bill") or "Bill"
     try:
-        amount = parse_npr_paisa(data.get("amount")) / 100
+        amount = money_from_paisa(parse_npr_paisa(data.get("amount")))
         due_in_days = int(data.get("due_in_days", 0))
     except (TypeError, ValueError):
         return jsonify({"error": "amount and due_in_days must be numbers."}), 400
@@ -465,7 +476,7 @@ def add_bill():
     db.session.add(bill)
     db.session.commit()
     return jsonify({"bills": [
-        {"name": b.name, "type": b.type, "due_in_days": b.due_in_days, "amount": b.amount}
+        {"name": b.name, "type": b.type, "due_in_days": b.due_in_days, "amount": json_money(b.amount)}
         for b in current_user.shop.bills
     ]})
 
@@ -488,9 +499,11 @@ def pay_bill():
     db.session.delete(bill)
     db.session.commit()
     return jsonify({
-        "bills": [{"name": b.name, "type": b.type, "due_in_days": b.due_in_days, "amount": b.amount}
-                  for b in shop.bills],
-        "available_cash": shop.available_cash,
+        "bills": [
+            {"name": b.name, "type": b.type, "due_in_days": b.due_in_days, "amount": json_money(b.amount)}
+            for b in shop.bills
+        ],
+        "available_cash": json_money(shop.available_cash),
     })
 
 
@@ -502,7 +515,7 @@ def add_transaction():
     direction = data.get("direction")
 
     try:
-        amount = parse_npr_paisa(data.get("amount")) / 100
+        amount = money_from_paisa(parse_npr_paisa(data.get("amount")))
     except (TypeError, ValueError):
         return jsonify({"error": "amount must be a number."}), 400
 
@@ -523,9 +536,9 @@ def add_transaction():
     return jsonify({
         # "transaction": {"name": transaction.name, "time": transaction.time,
         "transaction": {"name": transaction.name, "time": humanize_time(transaction.created_at),
-                          "amount": transaction.amount, "direction": transaction.direction},
+                          "amount": json_money(transaction.amount), "direction": transaction.direction},
         
-        "available_cash": shop.available_cash,
+        "available_cash": json_money(shop.available_cash),
     })
 
 
@@ -715,16 +728,16 @@ def sales():
         db.session.add(UdhaarCustomer(
             shop_id=shop.id,
             name=customer_name,
-            amount=total_paisa / 100,
+            amount=money_from_paisa(total_paisa),
             days_overdue=0,
             sale_id=sale.id,
         ))
     if status == "paid":
-        shop.available_cash += total_paisa / 100
+        shop.available_cash += money_from_paisa(total_paisa)
         db.session.add(Transaction(
             shop_id=shop.id,
             name=f"Sale — {customer_name}",
-            amount=total_paisa / 100,
+            amount=money_from_paisa(total_paisa),
             direction="in",
         ))
     db.session.commit()
@@ -807,11 +820,11 @@ def purchases():
             reference_id=purchase.id,
         ))
     if status == "paid":
-        shop.available_cash -= total_paisa / 100
+        shop.available_cash -= money_from_paisa(total_paisa)
         db.session.add(Transaction(
             shop_id=shop.id,
             name=f"Purchase — {supplier_name}",
-            amount=total_paisa / 100,
+            amount=money_from_paisa(total_paisa),
             direction="out",
         ))
     else:
@@ -843,7 +856,7 @@ def pay_purchase(purchase_id):
             if supplier.balance_paisa < purchase.total_paisa:
                 return jsonify({"error": "Supplier payable balance does not match this purchase."}), 409
             supplier.balance_paisa -= purchase.total_paisa
-    amount = purchase.total_paisa / 100
+    amount = money_from_paisa(purchase.total_paisa)
     shop.available_cash -= amount
     db.session.add(Transaction(
         shop_id=shop.id,
@@ -852,7 +865,7 @@ def pay_purchase(purchase_id):
         direction="out",
     ))
     db.session.commit()
-    return jsonify({"status": purchase.status, "available_cash": shop.available_cash})
+    return jsonify({"status": purchase.status, "available_cash": json_money(shop.available_cash)})
 
 
 @app.route("/api/sales/<int:sale_id>/invoice.pdf")

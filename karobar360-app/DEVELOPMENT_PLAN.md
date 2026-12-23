@@ -14,9 +14,10 @@ The repository is an early self-hosted Flask SaaS starter with authentication, t
 2. **Business operations (core workflows implemented)**
    - Add tenant-scoped customer/supplier directories and owner/admin mutation guard.
    - Record itemized sales/purchases, update stock and cash/receivable/payable balances, and generate itemized sale PDFs.
-   - Store new sale and purchase totals as integer paisa; validate amounts to two decimal places.
+   - Store new sale and purchase totals as integer paisa; store legacy NPR prices, balances, and transactions as decimal values rounded to two places.
+   - Keep cash and receivable/payable arithmetic in `Decimal` and validate submitted amounts to two decimal places.
    - Complete purchase settlement and credit sale collection workflows.
-   - Still needed: complete membership/invitation lifecycle, returns, inventory adjustment UI, and conversion of all legacy Float columns.
+   - Still needed: complete membership/invitation lifecycle, returns, and inventory adjustment UI.
 3. **Nepal-ready experience (partial)**
    - Add Nepali and English UI translations with a persistent language selector.
    - Format amounts as NPR with English/Nepali locale settings.
@@ -26,8 +27,8 @@ The repository is an early self-hosted Flask SaaS starter with authentication, t
    - Generate tenant-checked itemized sale PDFs.
    - Still needed: robust analytics/reporting, configurable taxes, invoice localization, and further UI/error-state coverage.
 5. **Production operations (in progress)**
-   - Add a baseline migration that initializes fresh databases and upgrades existing prototype data without deleting it.
-   - Still needed: fully reversible incremental migrations, PostgreSQL driver/configuration, production server/container/CI, deployment secrets/backups, monitoring, and formal security/accounting review.
+   - Add a baseline migration that initializes fresh databases and upgrades existing prototype data without deleting it, plus a migration that converts legacy Float money columns to two-decimal Numeric values.
+   - Still needed: verified migrations on real production backups and PostgreSQL, deployment secrets/backups, monitoring, and formal security/accounting review.
    - Run the complete automated suite and documented production build before release.
 
 ## Acceptance principles

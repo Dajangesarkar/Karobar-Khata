@@ -1,4 +1,5 @@
 from datetime import datetime, timezone
+from decimal import Decimal
 
 from flask_sqlalchemy import SQLAlchemy
 from flask_login import UserMixin
@@ -48,12 +49,12 @@ class Shop(db.Model):
     risk_level = db.Column(db.String(40), default="Unknown")
     trend_label = db.Column(db.String(40), default="No trend yet")
 
-    todays_sales = db.Column(db.Float, default=0)
+    todays_sales = db.Column(db.Numeric(20, 2), default=Decimal("0.00"))
     todays_sales_change_pct = db.Column(db.Float, default=0)
-    monthly_revenue = db.Column(db.Float, default=0)
+    monthly_revenue = db.Column(db.Numeric(20, 2), default=Decimal("0.00"))
     monthly_revenue_change_pct = db.Column(db.Float, default=0)
-    available_cash = db.Column(db.Float, default=0)
-    net_profit_mtd = db.Column(db.Float, default=0)
+    available_cash = db.Column(db.Numeric(20, 2), default=Decimal("0.00"))
+    net_profit_mtd = db.Column(db.Numeric(20, 2), default=Decimal("0.00"))
     net_profit_change_pct = db.Column(db.Float, default=0)
 
     cash_flow_note = db.Column(
@@ -95,7 +96,7 @@ class Product(db.Model):
     category = db.Column(db.String(80), default="General")
     stock_qty = db.Column(db.Integer, default=0)
     reorder_level = db.Column(db.Integer, default=0)
-    price = db.Column(db.Float, default=0)
+    price = db.Column(db.Numeric(20, 2), nullable=False, default=Decimal("0.00"))
     trending = db.Column(db.Boolean, default=False)
 
 
@@ -107,7 +108,7 @@ class UdhaarCustomer(db.Model):
     shop_id = db.Column(db.Integer, db.ForeignKey("shops.id"), nullable=False)
     name = db.Column(db.String(120), nullable=False)
     days_overdue = db.Column(db.Integer, default=0)
-    amount = db.Column(db.Float, default=0)
+    amount = db.Column(db.Numeric(20, 2), nullable=False, default=Decimal("0.00"))
     sale_id = db.Column(db.Integer, db.ForeignKey("sales.id"), nullable=True)
 
 
@@ -119,7 +120,7 @@ class Bill(db.Model):
     name = db.Column(db.String(120), nullable=False)
     type = db.Column(db.String(80), default="Bill")
     due_in_days = db.Column(db.Integer, default=0)
-    amount = db.Column(db.Float, default=0)
+    amount = db.Column(db.Numeric(20, 2), nullable=False, default=Decimal("0.00"))
 
 
 # class Transaction(db.Model):
@@ -129,7 +130,7 @@ class Bill(db.Model):
 #     shop_id = db.Column(db.Integer, db.ForeignKey("shops.id"), nullable=False)
 #     name = db.Column(db.String(160), nullable=False)
 #     time = db.Column(db.String(80), default="Just now")
-#     amount = db.Column(db.Float, default=0)
+#     amount = db.Column(db.Numeric(20, 2), default=Decimal("0.00"))
 #     direction = db.Column(db.String(10), default="in")
 
 class Transaction(db.Model):
@@ -140,7 +141,7 @@ class Transaction(db.Model):
     name = db.Column(db.String(160), nullable=False)
     time = db.Column(db.String(80), default="Just now")  # legacy label, kept for backward compatibility
     created_at = db.Column(db.DateTime, default=utcnow)
-    amount = db.Column(db.Float, default=0)
+    amount = db.Column(db.Numeric(20, 2), nullable=False, default=Decimal("0.00"))
     direction = db.Column(db.String(10), default="in")
 
 
